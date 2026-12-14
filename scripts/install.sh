@@ -2,39 +2,41 @@
 set -euo pipefail
 
 LEMON_HOME="${LEMON_HOME:-$HOME/.lemon}"
+LEMON_REPO="${LEMON_REPO:-albersola/lemon}"
 UNIT="${LEMON_UNIT:-lemon}"
 KEEP=5
 UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT.service"
 ENV_FILE="$LEMON_HOME/.env"
-SCRIPT="$(realpath "$0")"
-REPO="$(dirname "$(dirname "$SCRIPT")")"
 
-mode=install
-bin="$REPO/target/release/lemon"
-yes=0
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --bin) bin="$2"; shift 2 ;;
-    --yes|-y) yes=1; shift ;;
-    --rollback) mode=rollback; shift ;;
-    --uninstall) mode=uninstall; shift ;;
-    -h|--help)
-      echo "Usage: $0 [--bin PATH | --rollback | --uninstall] [--yes]"
-      exit 0
-      ;;
-    *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
-  esac
-done
+tmp_dir=""
+cleanup() {
+  if [[ -n ${tmp_dir:-} ]]; then
+    rm -rf "$tmp_dir"
+  fi
+}
+trap cleanup EXIT
 
 say()  { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;31m!!\033[0m %s\n' "$*" >&2; }
 die()  { warn "$*"; exit 1; }
 
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-command -v systemctl >/dev/null || die "systemctl not found: this installer needs systemd"
-command -v curl >/dev/null || die "curl not found (needed for the health check)"
-systemctl --user show-environment >/dev/null 2>&1 \
-  || die "can't talk to the systemd user manager (is XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR right?)"
+usage() {
+  cat <<'EOF'
+Usage: install.sh [OPTIONS]
+
+Install or upgrade Lemon as a systemd user service.
+Without --bin, downloads the latest prebuilt binary from GitHub Releases.
+
+Options:
+  --version VER   Install a specific release tag (e.g. v0.1.0)
+  --bin PATH      Install a local binary instead of downloading
+  --rollback      Roll back to the previously installed release
+  --uninstall     Stop and remove the systemd user service (keeps ~/.lemon)
+  -y, --yes       Non-interactive mode
+  -h, --help      Show this help message
+EOF
+}
+
 sctl() { systemctl --user "$@"; }
 
 env_get() { [[ -f $ENV_FILE ]] && grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- || true; }
@@ -44,7 +46,52 @@ base_url() {
   host="$(env_get HOST)"; port="$(env_get PORT)"
   case "$host" in ""|0.0.0.0|"::"|"[::]") host=127.0.0.1 ;; esac
   [[ $host == *:* && $host != \[* ]] && host="[$host]"
-  echo "http://$host:${port:-3000}"
+  echo "http://$host:${port:-3456}"
+}
+
+detect_arch() {
+  local os arch
+  os="$(uname -s)"
+  [[ $os == Linux ]] || die "unsupported OS: $os (Lemon currently supports Linux only)"
+  arch="$(uname -m)"
+  case "$arch" in
+    x86_64|amd64) echo "x86_64" ;;
+    aarch64|arm64) echo "aarch64" ;;
+    *) die "unsupported architecture: $arch (supported: x86_64, aarch64)" ;;
+  esac
+}
+
+download_release() {
+  local ver="$1" arch asset base expected actual
+  arch="$(detect_arch)"
+  command -v tar >/dev/null || die "tar not found (needed to extract release archive)"
+  command -v sha256sum >/dev/null || die "sha256sum not found (needed to verify release checksum)"
+
+  asset="lemon-linux-$arch.tar.gz"
+  if [[ -n ${LEMON_RELEASE_URL:-} ]]; then
+    base="${LEMON_RELEASE_URL%/}"
+  elif [[ -n $ver ]]; then
+    [[ $ver == v* ]] || ver="v$ver"
+    base="https://github.com/$LEMON_REPO/releases/download/$ver"
+  else
+    base="https://github.com/$LEMON_REPO/releases/latest/download"
+  fi
+
+  tmp_dir="$(mktemp -d)"
+  say "downloading $asset (${ver:-latest})"
+  curl -fsSL --retry 3 --retry-delay 1 -o "$tmp_dir/$asset" "$base/$asset" \
+    || die "failed to download $base/$asset"
+  curl -fsSL --retry 3 --retry-delay 1 -o "$tmp_dir/SHA256SUMS" "$base/SHA256SUMS" \
+    || die "failed to download $base/SHA256SUMS"
+
+  expected="$(awk -v f="$asset" '{ sub(/^\*/, "", $2); if ($2 == f) { print $1; exit } }' "$tmp_dir/SHA256SUMS")"
+  [[ -n $expected ]] || die "checksum for $asset not found in SHA256SUMS"
+  actual="$(sha256sum "$tmp_dir/$asset" | awk '{print $1}')"
+  [[ $actual == "$expected" ]] || die "checksum mismatch for $asset (expected $expected, got $actual)"
+
+  tar -xzf "$tmp_dir/$asset" -C "$tmp_dir"
+  [[ -x $tmp_dir/lemon ]] || die "archive $asset did not contain an executable 'lemon' binary"
+  DOWNLOADED_BIN="$tmp_dir/lemon"
 }
 
 write_env() {
@@ -55,7 +102,7 @@ write_env() {
   cat >"$ENV_FILE" <<EOF
 
 HOST=127.0.0.1
-PORT=3000
+PORT=3456
 
 LEMON_TOKEN=$token
 
@@ -96,7 +143,7 @@ EOF
 ensure_linger() {
   [[ ${LEMON_LINGER:-1} == 1 ]] || return 0
   [[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) == yes ]] && return 0
-  if loginctl enable-linger "$USER" 2>/dev/null; then
+  if loginctl enable-linger "$USER" </dev/null 2>/dev/null; then
     say "enabled linger: lemon will start at boot without an open session"
   else
     warn "couldn't enable linger; run: sudo loginctl enable-linger $USER (or lemon stops when you log out)"
@@ -157,36 +204,71 @@ switch_to() {
   exit 1
 }
 
-case "$mode" in
-  install)
-    [[ -x $bin ]] || die "binary not found: $bin (run \`make build\` first or pass --bin)"
-    bin="$(realpath "$bin")"
-    out="$(timeout 5 "$bin" --version 2>/dev/null || true)"
-    [[ $out =~ ^lemon\ ([0-9A-Za-z.+-]+)$ ]] || die "$bin --version didn't print 'lemon <version>' (got: '$out')"
-    ver="${BASH_REMATCH[1]}"
-    mkdir -p "$LEMON_HOME/releases/$ver" "$LEMON_HOME/worktrees"
-    write_env
-    install -m 755 "$bin" "$LEMON_HOME/releases/$ver/.lemon.new"
-    mv -f "$LEMON_HOME/releases/$ver/.lemon.new" "$LEMON_HOME/releases/$ver/lemon"
-    say "installing lemon $ver into $LEMON_HOME/releases/$ver"
-    ensure_linger
-    switch_to "releases/$ver"
-    prune
-    echo
-    echo "  config:  $ENV_FILE   (then: systemctl --user restart $UNIT)"
-    echo "  logs:    journalctl --user -u $UNIT -f"
-    echo "  token:   grep LEMON_TOKEN $ENV_FILE"
-    ;;
-  rollback)
-    prev="$(link_target previous)"
-    [[ -n $prev && -x $LEMON_HOME/$prev/lemon ]] || die "no previous release to roll back to"
-    say "rolling back to $(basename "$prev")"
-    switch_to "$prev"
-    ;;
-  uninstall)
-    sctl disable --now "$UNIT" 2>/dev/null || true
-    rm -f "$UNIT_FILE"
-    sctl daemon-reload
-    say "service removed; $LEMON_HOME (config, releases, worktrees) left in place"
-    ;;
-esac
+main() {
+  local mode=install bin="" version="${LEMON_VERSION:-}" yes=0 out ver prev
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --bin)
+        [[ $# -ge 2 ]] || die "--bin requires a path"
+        bin="$2"; shift 2
+        ;;
+      --version|-v)
+        [[ $# -ge 2 ]] || die "$1 requires a version"
+        version="$2"; shift 2
+        ;;
+      --yes|-y) yes=1; shift ;;
+      --rollback) mode=rollback; shift ;;
+      --uninstall) mode=uninstall; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
+    esac
+  done
+  : "$yes"
+
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  command -v systemctl >/dev/null || die "systemctl not found: this installer needs systemd"
+  command -v curl >/dev/null || die "curl not found"
+  systemctl --user show-environment >/dev/null 2>&1 \
+    || die "can't talk to the systemd user manager (is XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR right?)"
+
+  case "$mode" in
+    install)
+      if [[ -z $bin ]]; then
+        download_release "$version"
+        bin="$DOWNLOADED_BIN"
+      else
+        [[ -x $bin ]] || die "binary not found: $bin (run \`make build\` first or pass --bin)"
+      fi
+      bin="$(realpath "$bin")"
+      out="$(timeout 5 "$bin" --version 2>/dev/null || true)"
+      [[ $out =~ ^lemon\ ([0-9A-Za-z.+-]+)$ ]] || die "$bin --version didn't print 'lemon <version>' (got: '$out')"
+      ver="${BASH_REMATCH[1]}"
+      mkdir -p "$LEMON_HOME/releases/$ver" "$LEMON_HOME/worktrees"
+      write_env
+      install -m 755 "$bin" "$LEMON_HOME/releases/$ver/.lemon.new"
+      mv -f "$LEMON_HOME/releases/$ver/.lemon.new" "$LEMON_HOME/releases/$ver/lemon"
+      say "installing lemon $ver into $LEMON_HOME/releases/$ver"
+      ensure_linger
+      switch_to "releases/$ver"
+      prune
+      echo
+      echo "  config:  $ENV_FILE   (then: systemctl --user restart $UNIT)"
+      echo "  logs:    journalctl --user -u $UNIT -f"
+      echo "  token:   grep LEMON_TOKEN $ENV_FILE"
+      ;;
+    rollback)
+      prev="$(link_target previous)"
+      [[ -n $prev && -x $LEMON_HOME/$prev/lemon ]] || die "no previous release to roll back to"
+      say "rolling back to $(basename "$prev")"
+      switch_to "$prev"
+      ;;
+    uninstall)
+      sctl disable --now "$UNIT" 2>/dev/null || true
+      rm -f "$UNIT_FILE"
+      sctl daemon-reload
+      say "service removed; $LEMON_HOME (config, releases, worktrees) left in place"
+      ;;
+  esac
+}
+
+main "$@"

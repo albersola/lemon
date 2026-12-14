@@ -17,7 +17,20 @@ Chat with your agents, review their changes, and open a terminal in the same bro
 
 ## Install
 
-On your Linux VM, you’ll need systemd, Git, Make, a C compiler, stable Rust with Cargo, Node.js 22.12+ with npm, and curl.
+On your Linux VM (`x86_64` or `arm64`, with systemd and `curl`):
+
+```sh
+curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.sh | bash
+```
+
+This downloads the latest release and starts Lemon as a systemd user service listening on `127.0.0.1:3456` by default. Run the same command again to upgrade.
+
+Open `http://<host>:<port>` in your browser (configured via `HOST` and `PORT` in `~/.lemon/.env`) and sign in with your `LEMON_TOKEN`.
+
+<details>
+<summary>Build from source, rollback, or uninstall</summary>
+
+To build from source, you’ll need Git, Make, a C compiler, stable Rust with Cargo, and Node.js 22.12+ with npm:
 
 ```sh
 git clone https://github.com/albersola/lemon.git
@@ -25,24 +38,23 @@ cd lemon
 make install
 ```
 
-This builds Lemon and starts it as a systemd user service. It listens on `127.0.0.1:3000` by default.
-
-On your computer, replace `user@your-vm` with your SSH login and keep this tunnel open.
+To roll back to the previous version or remove the systemd service:
 
 ```sh
-ssh -N -L 3000:127.0.0.1:3000 user@your-vm
+curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.sh | bash -s -- --rollback
+curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
-Open [Lemon](http://127.0.0.1:3000) and sign in with the `LEMON_TOKEN` value from `~/.lemon/.env` on the VM.
+</details>
 
 ## Configuration
 
-`make install` creates `~/.lemon/.env`. Edit it and run `systemctl --user restart lemon` to apply changes.
+The installer creates `~/.lemon/.env`. Edit it and run `systemctl --user restart lemon` to apply changes.
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Bind address |
-| `PORT` | `3000` | Listen port |
+| `PORT` | `3456` | Listen port |
 | `LEMON_TOKEN` | Generated on install | Auth token for the web UI (leave empty to disable auth) |
 | `LEMON_ROOTS` | `~/dev` | Colon-separated directories where Lemon looks for projects |
 | `LEMON_WORKTREES` | `~/.lemon/worktrees` | Directory for session Git worktrees |

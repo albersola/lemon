@@ -1,7 +1,7 @@
 -include .env
 
 HOST ?= 127.0.0.1
-PORT ?= 3000
+PORT ?= 3456
 export HOST PORT
 
 FRONTEND_DIST := frontend/dist/index.html
@@ -32,7 +32,7 @@ run: $(FRONTEND_DIST)
 	./target/debug/lemon
 
 install: build
-	./scripts/install.sh
+	./scripts/install.sh --bin target/release/lemon
 
 dev-backend:
 	cargo run

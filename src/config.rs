@@ -38,7 +38,7 @@ impl Config {
         let db = expand_tilde(&var("LEMON_DB").unwrap_or_else(|| "~/.lemon/lemon.db".into()), &home);
         Config {
             host: var("HOST").unwrap_or_else(|| "127.0.0.1".into()),
-            port: var("PORT").and_then(|p| p.parse().ok()).unwrap_or(3000),
+            port: var("PORT").and_then(|p| p.parse().ok()).unwrap_or(3456),
             token: var("LEMON_TOKEN"),
             roots,
             worktrees,
