@@ -1,0 +1,990 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import {
+  wsUrl,
+  type ChatConfig,
+  type ChatWsOut,
+  type DeniedAction,
+  type SessionInfo,
+  type StoredChatEvent,
+  type TurnUsage,
+} from '../lib/api'
+import {
+  EFFORT_LABELS,
+  getAgentDef,
+  getVisibleModels,
+  resolveAgentSelection,
+  resolveEffort,
+  resolveMode,
+  useSettings,
+  type ModelOption,
+} from '../lib/settings'
+import { formatTokens } from '../lib/usageFormat'
+import { AgentModelPicker } from '../components/AgentModelPicker'
+import { Markdown } from '../components/Markdown'
+
+type Props = {
+  session: SessionInfo
+  active: boolean
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void
+  onTurnFinished?: () => void
+}
+
+type StepItem =
+  | { kind: 'thinking'; stepIndex: number; text: string }
+  | { kind: 'text'; stepIndex: number; text: string }
+  | {
+      kind: 'tool'
+      stepIndex: number
+      toolName: string
+      parameters: unknown
+      output?: string | null
+      error?: string | null
+      durationSeconds?: number | null
+      done: boolean
+    }
+
+type Turn = {
+  id: string
+  startedAt: number
+  userText: string
+  requestedModel?: string | null
+  requestedEffort?: string | null
+  requestedMode?: string | null
+  resolvedModel?: string | null
+  steps: StepItem[]
+  done: boolean
+  status?: string
+  durationSeconds?: number | null
+  usage?: TurnUsage | null
+  deniedActions: DeniedAction[]
+  errors: string[]
+}
+
+const EFFORT_SHORT: Record<string, string> = {
+  low: 'Low',
+  medium: 'Med',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+  ultra: 'Ultra',
+}
+
+const QUICK_PROMPTS = [
+  'Summarize the structure and key files of this project',
+  'Review my current git diff and flag any risks',
+  'Find TODOs or potential bugs in the codebase',
+]
+
+function buildTurns(events: StoredChatEvent[]): { turns: Turn[]; orphanErrors: string[] } {
+  const byId = new Map<string, Turn>()
+  const order: Turn[] = []
+  const orphanErrors: string[] = []
+
+  const getOrCreate = (turnId: string, ts: number): Turn => {
+    let t = byId.get(turnId)
+    if (!t) {
+      t = {
+        id: turnId,
+        startedAt: ts,
+        userText: '',
+        steps: [],
+        done: false,
+        deniedActions: [],
+        errors: [],
+      }
+      byId.set(turnId, t)
+      order.push(t)
+    }
+    return t
+  }
+
+  for (const { ts, event } of events) {
+    switch (event.type) {
+      case 'user_message': {
+        const t = getOrCreate(event.turn_id, ts)
+        t.userText = event.text
+        t.requestedModel = event.model
+        t.requestedEffort = event.effort
+        t.requestedMode = event.mode
+        break
+      }
+      case 'turn_started': {
+        const t = getOrCreate(event.turn_id, ts)
+        t.requestedModel ??= event.model
+        t.requestedEffort ??= event.effort
+        t.requestedMode ??= event.mode
+        break
+      }
+      case 'init': {
+        const t = getOrCreate(event.turn_id, ts)
+        if (event.model) t.resolvedModel = event.model
+        break
+      }
+      case 'thinking_delta': {
+        const t = getOrCreate(event.turn_id, ts)
+        const prev = t.steps[t.steps.length - 1]
+        if (prev && prev.kind === 'thinking' && prev.stepIndex === event.step_index) {
+          prev.text += event.text
+        } else {
+          t.steps.push({ kind: 'thinking', stepIndex: event.step_index, text: event.text })
+        }
+        break
+      }
+      case 'text_delta': {
+        const t = getOrCreate(event.turn_id, ts)
+        const prev = t.steps[t.steps.length - 1]
+        if (prev && prev.kind === 'text' && prev.stepIndex === event.step_index) {
+          prev.text += event.text
+        } else {
+          t.steps.push({ kind: 'text', stepIndex: event.step_index, text: event.text })
+        }
+        break
+      }
+      case 'tool_call': {
+        const t = getOrCreate(event.turn_id, ts)
+        const existing = t.steps.find(
+          (s): s is Extract<StepItem, { kind: 'tool' }> => s.kind === 'tool' && s.stepIndex === event.step_index,
+        )
+        if (existing) {
+          existing.toolName = event.tool_name
+          existing.parameters = event.parameters
+        } else {
+          t.steps.push({
+            kind: 'tool',
+            stepIndex: event.step_index,
+            toolName: event.tool_name,
+            parameters: event.parameters,
+            done: false,
+          })
+        }
+        break
+      }
+      case 'tool_result': {
+        const t = getOrCreate(event.turn_id, ts)
+        const existing = t.steps.find(
+          (s): s is Extract<StepItem, { kind: 'tool' }> => s.kind === 'tool' && s.stepIndex === event.step_index,
+        )
+        if (existing) {
+          existing.output = event.output
+          existing.error = event.error
+          existing.durationSeconds = event.duration_seconds
+          existing.done = true
+        } else {
+          t.steps.push({
+            kind: 'tool',
+            stepIndex: event.step_index,
+            toolName: event.tool_name,
+            parameters: null,
+            output: event.output,
+            error: event.error,
+            durationSeconds: event.duration_seconds,
+            done: true,
+          })
+        }
+        break
+      }
+      case 'turn_done': {
+        const t = getOrCreate(event.turn_id, ts)
+        t.done = true
+        t.status = event.status
+        t.durationSeconds = event.duration_seconds
+        t.usage = event.usage
+        t.deniedActions = event.denied_actions ?? []
+        break
+      }
+      case 'error': {
+        if (event.turn_id) {
+          const t = getOrCreate(event.turn_id, ts)
+          t.errors.push(event.message)
+        } else {
+          orphanErrors.push(event.message)
+        }
+        break
+      }
+    }
+  }
+
+  return { turns: order, orphanErrors }
+}
+
+function summarizeTool(toolName: string, params: unknown, cwd: string): { summary: string; filePath?: string } {
+  if (!params || typeof params !== 'object') return { summary: '' }
+  const p = params as Record<string, unknown>
+  const stripCwd = (raw: string) => (raw.startsWith(cwd + '/') ? raw.slice(cwd.length + 1) : raw)
+
+  const pathKeys = ['Path', 'path', 'file_path', 'notebook_path', 'TargetFile', 'DirectoryPath', 'SearchPath', 'AbsolutePath']
+  for (const k of pathKeys) {
+    if (typeof p[k] === 'string' && p[k]) {
+      const rel = stripCwd(p[k] as string)
+      const start = typeof p.StartLine === 'number' ? p.StartLine : typeof p.offset === 'number' ? p.offset : undefined
+      const end = typeof p.EndLine === 'number' ? p.EndLine : undefined
+      const range = start ? `:${start}${end && end !== start ? `-${end}` : ''}` : ''
+      const lower = toolName.toLowerCase()
+      const isFile = !lower.includes('dir') && !lower.includes('find') && !lower.includes('glob') && !lower.includes('grep')
+      return { summary: `${rel}${range}`, filePath: isFile ? rel : undefined }
+    }
+  }
+  if (typeof p.CommandLine === 'string') return { summary: p.CommandLine }
+  if (typeof p.command === 'string') return { summary: p.command }
+  if (typeof p.pattern === 'string') return { summary: p.pattern }
+  if (typeof p.Query === 'string') return { summary: p.Query }
+  if (typeof p.query === 'string') return { summary: p.query }
+  if (typeof p.Url === 'string') return { summary: p.Url }
+  if (typeof p.url === 'string') return { summary: p.url }
+  return { summary: '' }
+}
+
+function formatModelLabel(raw: string | null | undefined, models: ModelOption[]): string {
+  if (!raw || raw === 'default') return 'Default'
+  const exact = models.find((m) => m.id === raw)
+  if (exact) return exact.label
+  for (const m of models) {
+    if (raw.startsWith(m.id + '-')) {
+      const suffix = raw.slice(m.id.length + 1)
+      return `${m.label} (${EFFORT_SHORT[suffix] ?? suffix})`
+    }
+  }
+  return raw
+}
+
+type ToolStep = Extract<StepItem, { kind: 'tool' }>
+
+type RenderBlock =
+  | { kind: 'thinking'; key: string; text: string; active: boolean }
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'tools'; key: string; items: ToolStep[] }
+
+function buildRenderBlocks(steps: StepItem[], isStreaming: boolean): RenderBlock[] {
+  const blocks: RenderBlock[] = []
+  let pendingTools: ToolStep[] = []
+
+  const flushTools = () => {
+    if (pendingTools.length === 0) return
+    blocks.push({
+      kind: 'tools',
+      key: `tg-${pendingTools[0].stepIndex}`,
+      items: pendingTools,
+    })
+    pendingTools = []
+  }
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i]
+    if (step.kind === 'tool') {
+      pendingTools.push(step)
+    } else if (step.kind === 'thinking') {
+      blocks.push({
+        kind: 'thinking',
+        key: `th-${i}`,
+        text: step.text,
+        active: isStreaming && i === steps.length - 1,
+      })
+    } else {
+      flushTools()
+      blocks.push({
+        kind: 'text',
+        key: `tx-${i}`,
+        text: step.text,
+      })
+    }
+  }
+  flushTools()
+  return blocks
+}
+
+function handleScrollableDraftKey(
+  e: React.KeyboardEvent<HTMLTextAreaElement>,
+  busy: boolean,
+  onSend: () => void,
+) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    e.preventDefault()
+    if (!busy) onSend()
+  }
+}
+
+export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props) {
+  const [settings] = useSettings()
+  const agentDef = useMemo(() => getAgentDef(session.agent), [session.agent])
+  const visibleModels = useMemo(() => getVisibleModels(agentDef, settings), [agentDef, settings])
+  const defaultAgentSel = useMemo(() => resolveAgentSelection(agentDef, settings), [agentDef, settings])
+
+  const [events, setEvents] = useState<StoredChatEvent[]>([])
+  const [busy, setBusy] = useState(false)
+  const [connected, setConnected] = useState(false)
+  const [modelId, setModelId] = useState<string>(() => session.chat_model ?? defaultAgentSel.model)
+  const [effort, setEffort] = useState<string>(() => session.chat_effort ?? defaultAgentSel.effort)
+  const [modeId, setModeId] = useState<string>(
+    () => session.chat_mode ?? settings.defaultModes[agentDef.id] ?? 'auto',
+  )
+
+  const [draft, setDraft] = useState('')
+  const [modeMenuOpen, setModeMenuOpen] = useState(false)
+  const [pinnedBottom, setPinnedBottom] = useState(true)
+
+  const wsRef = useRef<WebSocket | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const modeAnchorRef = useRef<HTMLDivElement>(null)
+  const onTurnFinishedRef = useRef(onTurnFinished)
+  const prevBusyRef = useRef(false)
+
+  useEffect(() => {
+    onTurnFinishedRef.current = onTurnFinished
+  })
+
+  const applyServerConfig = useCallback(
+    (cfg: ChatConfig) => {
+      if (cfg.model) setModelId(cfg.model)
+      if (cfg.effort) setEffort(cfg.effort)
+      if (cfg.mode) setModeId(cfg.mode)
+    },
+    [],
+  )
+
+  useEffect(() => {
+    let disposed = false
+    let retry = 0
+    let timer: number | undefined
+
+    const connect = () => {
+      const sock = new WebSocket(wsUrl(`/ws/${session.id}/chat`))
+      wsRef.current = sock
+      sock.onopen = () => {
+        retry = 0
+        setConnected(true)
+      }
+      sock.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data) as ChatWsOut
+          if (msg.type === 'snapshot') {
+            setEvents(msg.events)
+            setBusy(msg.busy)
+            applyServerConfig(msg.config)
+          } else if (msg.type === 'event') {
+            setEvents((prev) => {
+              if (prev.length && prev[prev.length - 1].seq === msg.event.seq) return prev
+              return [...prev, msg.event]
+            })
+          } else if (msg.type === 'status') {
+            setBusy(msg.busy)
+            applyServerConfig(msg.config)
+          }
+        } catch {
+        }
+      }
+      sock.onclose = () => {
+        setConnected(false)
+        if (disposed || wsRef.current !== sock) return
+        const delay = Math.min(5000, 400 * 2 ** retry++)
+        timer = window.setTimeout(connect, delay)
+      }
+    }
+
+    connect()
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      wsRef.current?.close()
+      wsRef.current = null
+    }
+  }, [session.id, applyServerConfig])
+
+  useEffect(() => {
+    if (prevBusyRef.current && !busy) {
+      onTurnFinishedRef.current?.()
+    }
+    prevBusyRef.current = busy
+  }, [busy])
+
+  useEffect(() => {
+    if (!modeMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (!modeAnchorRef.current?.contains(t)) setModeMenuOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModeMenuOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [modeMenuOpen])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+  }, [draft])
+
+  useEffect(() => {
+    if (active && window.innerWidth > 900) {
+      textareaRef.current?.focus()
+    }
+  }, [active])
+
+  const { turns, orphanErrors } = useMemo(() => buildTurns(events), [events])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !pinnedBottom) return
+    el.scrollTop = el.scrollHeight
+  }, [events, busy, pinnedBottom])
+
+  function handleScroll() {
+    const el = scrollRef.current
+    if (!el) return
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+    setPinnedBottom(dist < 64)
+  }
+
+  function jumpToBottom() {
+    const el = scrollRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    setPinnedBottom(true)
+  }
+
+  const activeModel =
+    visibleModels.find((m) => m.id === modelId) ??
+    visibleModels[0]
+  const activeEffort = resolveEffort(agentDef, activeModel, effort)
+  const effectiveEffort = activeEffort === 'default' ? (activeModel?.defaultVariant ?? 'default') : activeEffort
+  const activeMode = resolveMode(agentDef, modeId)
+
+  function syncConfig(next: { model?: string; effort?: string; mode?: string }) {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'config', ...next }))
+    }
+  }
+
+  function chooseModel(nextId: string) {
+    const m = visibleModels.find((x) => x.id === nextId)
+    const nextEffort = resolveEffort(agentDef, m, effort)
+    setModelId(nextId)
+    setEffort(nextEffort)
+    syncConfig({ model: nextId, effort: nextEffort })
+  }
+
+  function chooseEffort(nextEffort: string) {
+    setEffort(nextEffort)
+    syncConfig({ model: activeModel?.id ?? modelId, effort: nextEffort })
+  }
+
+  function chooseMode(nextMode: string) {
+    setModeId(nextMode)
+    setModeMenuOpen(false)
+    syncConfig({ mode: nextMode })
+  }
+
+  function sendPrompt(text: string, overrideMode?: string) {
+    const clean = text.trim()
+    if (!clean || busy || wsRef.current?.readyState !== WebSocket.OPEN) return
+    const effToSend = effectiveEffort
+    const modeToSend = overrideMode ?? activeMode.id
+    if (overrideMode) setModeId(overrideMode)
+    setPinnedBottom(true)
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'prompt',
+        text: clean,
+        model: activeModel?.id ?? modelId,
+        effort: effToSend,
+        mode: modeToSend,
+      }),
+    )
+    setDraft('')
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    sendPrompt(draft)
+  }
+
+  function handleCancel() {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'cancel' }))
+    }
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    handleScrollableDraftKey(e, busy, () => sendPrompt(draft))
+  }
+
+  const readOnly = Boolean(session.archived_at)
+
+  return (
+    <div className="chat-view">
+      <div className="chat-thread" ref={scrollRef} onScroll={handleScroll}>
+        <div className="chat-thread-inner">
+          {turns.length > 0 && (
+            <div className="chat-inline-meta" title={session.cwd}>
+              <span className={`dot ${session.status}`} />
+              <span className="chat-inline-name">{session.name}</span>
+              <span className="chat-inline-sub">
+                {[session.project, session.branch].filter(Boolean).join(' · ') || session.cwd}
+              </span>
+              {session.worktree && <span className="tag">wt</span>}
+            </div>
+          )}
+          {turns.length === 0 && !busy ? (
+            <div className="chat-empty">
+              <div className="chat-empty-badge">
+                <span className="agent-dot" style={{ background: agentDef.color }} />
+                <span>{agentDef.label}</span>
+              </div>
+              <h3>{session.name}</h3>
+              <p className="muted">
+                {[session.project, session.branch].filter(Boolean).join(' · ') || session.cwd}
+              </p>
+              {!readOnly && (
+                <div className="chat-suggestions">
+                  {QUICK_PROMPTS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      className="chat-suggestion"
+                      disabled={!connected || busy}
+                      onClick={() => sendPrompt(q)}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            turns.map((turn, idx) => {
+              const isLatest = idx === turns.length - 1
+              const isStreaming = isLatest && busy && !turn.done
+              return (
+                <article key={turn.id} className="chat-turn">
+                  {turn.userText && (
+                    <div className="chat-user-row">
+                      <div className="chat-user-bubble">
+                        <div className="chat-user-text">{turn.userText}</div>
+                        <div className="chat-user-meta">
+                          <span>{formatModelLabel(turn.requestedModel, visibleModels)}</span>
+                          {turn.requestedEffort && turn.requestedEffort !== 'default' && (
+                            <>
+                              <span>·</span>
+                              <span>{EFFORT_LABELS[turn.requestedEffort as keyof typeof EFFORT_LABELS] ?? turn.requestedEffort}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="chat-assistant-col">
+                    {buildRenderBlocks(turn.steps, isStreaming).map((block) => {
+                      if (block.kind === 'thinking') {
+                        return (
+                          <details key={block.key} className={`chat-thinking ${block.active ? 'live' : ''}`}>
+                            <summary>
+                              <BrainIcon />
+                              <span>{block.active ? 'Thinking…' : 'Thought process'}</span>
+                            </summary>
+                            <div className="chat-thinking-body">{block.text}</div>
+                          </details>
+                        )
+                      }
+                      if (block.kind === 'tools') {
+                        return (
+                          <ToolCallGroup
+                            key={block.key}
+                            items={block.items}
+                            cwd={session.cwd}
+                            onOpenFile={onOpenFile}
+                          />
+                        )
+                      }
+                      return (
+                        <div key={block.key} className="chat-assistant-text">
+                          <Markdown text={block.text} cwd={session.cwd} onOpenFile={onOpenFile} />
+                        </div>
+                      )
+                    })}
+
+                    {isStreaming && turn.steps.length === 0 && (
+                      <div className="chat-streaming-indicator">
+                        <span className="spinner" />
+                        <span>{agentDef.label} is thinking…</span>
+                      </div>
+                    )}
+
+                    {isStreaming && turn.steps.length > 0 && (
+                      <div className="chat-streaming-indicator subtle">
+                        <span className="spinner" />
+                        <span>Working…</span>
+                      </div>
+                    )}
+
+                    {turn.deniedActions.length > 0 && (
+                      <div className="chat-denied-card">
+                        <div className="chat-denied-head">
+                          <strong>Permission blocked in headless mode</strong>
+                          <span className="muted">
+                            {turn.deniedActions.map((d) => d.display_name ?? d.action).join(', ')} was auto-denied in{' '}
+                            <code>{turn.requestedMode ?? activeMode.id}</code> mode.
+                          </span>
+                        </div>
+                        {!readOnly && turn.userText && (
+                          <button
+                            type="button"
+                            className="primary chat-denied-retry"
+                            disabled={busy}
+                            onClick={() => sendPrompt(turn.userText, 'unrestricted')}
+                          >
+                            Switch to Unrestricted &amp; Retry
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {turn.errors.map((err, eIdx) => (
+                      <div key={`er-${eIdx}`} className="chat-error-card">
+                        {err}
+                      </div>
+                    ))}
+
+                    {turn.done && (
+                      <div className="chat-turn-foot">
+                        <span>{formatModelLabel(turn.resolvedModel ?? turn.requestedModel, visibleModels)}</span>
+                        {turn.durationSeconds != null && <span>{turn.durationSeconds.toFixed(1)}s</span>}
+                        {turn.usage && turn.usage.total_tokens > 0 && (
+                          <span>
+                            {formatTokens(turn.usage.input_tokens)} in · {formatTokens(turn.usage.output_tokens)} out
+                            {turn.usage.thinking_tokens > 0 && ` · ${formatTokens(turn.usage.thinking_tokens)} think`}
+                          </span>
+                        )}
+                        {turn.status && turn.status !== 'SUCCESS' && (
+                          <span className={`chat-status-tag ${turn.status.toLowerCase()}`}>{turn.status}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              )
+            })
+          )}
+
+          {orphanErrors.map((err, i) => (
+            <div key={`oe-${i}`} className="chat-error-card">
+              {err}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {!pinnedBottom && (
+        <button type="button" className="chat-jump-bottom" onClick={jumpToBottom} title="Jump to latest">
+          ↓ Latest
+        </button>
+      )}
+
+      {!readOnly && (
+        <div className="chat-composer-dock">
+          <form className="chat-composer" onSubmit={handleSubmit}>
+            <textarea
+              ref={textareaRef}
+              className="chat-input"
+              rows={1}
+              placeholder={
+                !connected
+                  ? `Connecting to ${agentDef.label}…`
+                  : busy
+                    ? `Type your next message while ${agentDef.label} works…`
+                    : `Ask ${agentDef.label} to inspect, edit, or run commands…`
+              }
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={handleKeyDown}
+              disabled={!connected}
+            />
+
+            <div className="chat-controls">
+              <div className="chat-controls-left">
+                <AgentModelPicker
+                  agent={agentDef.id}
+                  modelId={activeModel?.id ?? modelId}
+                  effort={activeEffort}
+                  hiddenModels={settings.hiddenModels}
+                  allowAgentSwitch={false}
+                  showDefaultEffort={agentDef.id !== 'agy'}
+                  direction="up"
+                  disabled={busy}
+                  onSelectModel={chooseModel}
+                  onSelectEffort={chooseEffort}
+                  onOpenChange={(isOpen) => {
+                    if (isOpen) setModeMenuOpen(false)
+                  }}
+                />
+
+                <div className="chat-pop-anchor" ref={modeAnchorRef}>
+                  <button
+                    type="button"
+                    className={`chat-pill mode-pill ${activeMode.id === 'unrestricted' ? 'warn' : ''} ${modeMenuOpen ? 'open' : ''}`}
+                    onClick={() => setModeMenuOpen((v) => !v)}
+                    disabled={busy}
+                    title="Agent permission mode"
+                  >
+                    <ShieldIcon />
+                    <span>{activeMode.label}</span>
+                  </button>
+                  {modeMenuOpen && (
+                    <div className="chat-popover compact-popover">
+                      <div className="chat-pop-group-title">Permission mode</div>
+                      {agentDef.modes.map((m) => {
+                        const isOn = activeMode.id === m.id
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className={`chat-pop-option ${isOn ? 'active' : ''}`}
+                            onClick={() => chooseMode(m.id)}
+                          >
+                            <span>{m.label}</span>
+                            {isOn && <span className="chat-pop-check">✓</span>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="chat-controls-right">
+                {busy ? (
+                  <button
+                    type="button"
+                    className="danger chat-stop-btn"
+                    onClick={handleCancel}
+                    title="Stop generation"
+                    aria-label="Stop generation"
+                  >
+                    <StopIcon />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="primary chat-send-btn"
+                    disabled={!connected || !draft.trim()}
+                    title="Send prompt (Enter)"
+                    aria-label="Send prompt"
+                  >
+                    <ArrowUpIcon />
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ToolCallGroup({
+  items,
+  cwd,
+  onOpenFile,
+}: {
+  items: ToolStep[]
+  cwd: string
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const latest = items[items.length - 1]
+  const { summary } = useMemo(
+    () => summarizeTool(latest.toolName, latest.parameters, cwd),
+    [latest.toolName, latest.parameters, cwd],
+  )
+
+  if (items.length === 1) {
+    return (
+      <div className="tool-group">
+        <ToolCallCard step={latest} cwd={cwd} onOpenFile={onOpenFile} />
+      </div>
+    )
+  }
+
+  const anyActive = items.some((s) => !s.done)
+  const errorCount = items.filter((s) => Boolean(s.error)).length
+
+  if (!expanded) {
+    return (
+      <div className="tool-group">
+        <button
+          type="button"
+          className={`tool-group-collapsed ${anyActive ? 'active' : ''} ${errorCount > 0 ? 'has-err' : ''}`}
+          onClick={() => setExpanded(true)}
+          title={`Show all ${items.length} tool calls`}
+        >
+          <span className="tool-state-icon">
+            {!latest.done ? <span className="spinner" /> : latest.error ? '!' : '✓'}
+          </span>
+          <span className="tool-name">{latest.toolName}</span>
+          {summary && <span className="tool-summary">{summary}</span>}
+          <span className="tool-card-right">
+            <span className="tool-group-count">+{items.length - 1}</span>
+            <span className="tool-chevron">▸</span>
+          </span>
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="tool-group expanded">
+      <button
+        type="button"
+        className="tool-group-head"
+        onClick={() => setExpanded(false)}
+        title="Collapse to latest tool call"
+      >
+        <span>
+          {items.length} tool calls{errorCount > 0 ? ` · ${errorCount} failed` : ''}
+        </span>
+        <span className="tool-chevron">▾</span>
+      </button>
+      <div className="tool-group-list">
+        {items.map((step) => (
+          <ToolCallCard
+            key={`tl-${step.stepIndex}`}
+            step={step}
+            cwd={cwd}
+            onOpenFile={onOpenFile}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ToolCallCard({
+  step,
+  cwd,
+  onOpenFile,
+}: {
+  step: ToolStep
+  cwd: string
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const { summary, filePath } = useMemo(
+    () => summarizeTool(step.toolName, step.parameters, cwd),
+    [step.toolName, step.parameters, cwd],
+  )
+  const hasParams = step.parameters !== null && step.parameters !== undefined
+  const hasOutput = Boolean(step.output || step.error)
+
+  return (
+    <div className={`tool-card ${step.done ? (step.error ? 'err' : 'done') : 'active'}`}>
+      <div className="tool-card-head" onClick={() => setOpen((v) => !v)}>
+        <span className="tool-state-icon">
+          {!step.done ? <span className="spinner" /> : step.error ? '!' : '✓'}
+        </span>
+        <span className="tool-name">{step.toolName}</span>
+        {summary &&
+          (filePath && onOpenFile ? (
+            <button
+              type="button"
+              className="tool-summary-link"
+              title={`Open ${filePath}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                onOpenFile(filePath)
+              }}
+            >
+              {summary}
+            </button>
+          ) : (
+            <span className="tool-summary" title={summary}>
+              {summary}
+            </span>
+          ))}
+        <span className="tool-card-right">
+          {step.durationSeconds != null && (
+            <span className="tool-dur">{step.durationSeconds.toFixed(2)}s</span>
+          )}
+          <span className="tool-chevron">{open ? '▾' : '▸'}</span>
+        </span>
+      </div>
+      {open && (hasParams || hasOutput) && (
+        <div className="tool-card-body">
+          {hasParams && (
+            <div className="tool-section">
+              <div className="tool-section-lbl">Parameters</div>
+              <pre>{JSON.stringify(step.parameters, null, 2)}</pre>
+            </div>
+          )}
+          {step.output && (
+            <div className="tool-section">
+              <div className="tool-section-lbl">Output</div>
+              <pre>{step.output}</pre>
+            </div>
+          )}
+          {step.error && (
+            <div className="tool-section err">
+              <div className="tool-section-lbl">Error</div>
+              <pre>{step.error}</pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function BrainIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M9.5 4a3.5 3.5 0 0 0-3.4 2.7A3 3 0 0 0 4 9.5a3 3 0 0 0 1 2.2A3 3 0 0 0 6 17a3 3 0 0 0 3.5 2.9V4Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14.5 4a3.5 3.5 0 0 1 3.4 2.7A3 3 0 0 1 20 9.5a3 3 0 0 1-1 2.2A3 3 0 0 1 18 17a3 3 0 0 1-3.5 2.9V4Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function ShieldIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function ArrowUpIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function StopIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+    </svg>
+  )
+}

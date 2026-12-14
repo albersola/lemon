@@ -1,0 +1,52 @@
+use std::path::PathBuf;
+
+pub struct Config {
+    pub host: String,
+    pub port: u16,
+    pub token: Option<String>,
+    pub roots: Vec<PathBuf>,
+    pub worktrees: PathBuf,
+    pub db: PathBuf,
+    pub scrollback_lines: usize,
+    pub home: PathBuf,
+}
+
+pub fn expand_tilde(p: &str, home: &std::path::Path) -> PathBuf {
+    if p == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = p.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(p)
+    }
+}
+
+impl Config {
+    pub fn from_env() -> Config {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        let home = PathBuf::from(var("HOME").unwrap_or_else(|| "/".into()));
+        let roots = var("LEMON_ROOTS")
+            .unwrap_or_else(|| "~/dev".into())
+            .split(':')
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| expand_tilde(s.trim(), &home))
+            .collect();
+        let worktrees = expand_tilde(
+            &var("LEMON_WORKTREES").unwrap_or_else(|| "~/.lemon/worktrees".into()),
+            &home,
+        );
+        let db = expand_tilde(&var("LEMON_DB").unwrap_or_else(|| "~/.lemon/lemon.db".into()), &home);
+        Config {
+            host: var("HOST").unwrap_or_else(|| "127.0.0.1".into()),
+            port: var("PORT").and_then(|p| p.parse().ok()).unwrap_or(3000),
+            token: var("LEMON_TOKEN"),
+            roots,
+            worktrees,
+            db,
+            scrollback_lines: var("LEMON_SCROLLBACK_LINES")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(crate::shell::DEFAULT_SCROLLBACK_LINES),
+            home,
+        }
+    }
+}
