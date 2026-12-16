@@ -119,9 +119,12 @@ export function Sidebar(p: Props) {
                     {alert && <span className={`badge ${alert}`} title={alert} />}
                   </div>
                 )}
-                <div className="session-meta-row" title={[agentDef.label, s.project, s.cwd].filter(Boolean).join(' · ')}>
+                <div
+                  className="session-meta-row"
+                  title={[agentDef.label, s.project ?? 'No project', s.project ? s.cwd : null].filter(Boolean).join(' · ')}
+                >
                   <span className="session-meta-path">
-                    <span className="session-proj">{s.project || s.cwd}</span>
+                    <span className="session-proj">{s.project ?? 'No project'}</span>
                   </span>
                   <span className="session-tags">
                     <span className="tag tag-agent" title={agentDef.label}>

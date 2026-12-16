@@ -150,7 +150,15 @@ export const ProjectPicker = memo(function ProjectPicker({
     return { raw: trimmed, preview }
   }, [projects, query, defaultRoot, home])
 
-  const totalItems = filteredProjects.length + (quickCreateTarget ? 1 : 0)
+  const showNoProjectRow = useMemo(() => {
+    const trimmed = query.trim().toLowerCase()
+    if (!trimmed) return true
+    const hay = 'no project none scratch chat temporary'
+    return trimmed.split(/\s+/).every((t) => hay.includes(t))
+  }, [query])
+
+  const projectOffset = showNoProjectRow ? 1 : 0
+  const totalItems = projectOffset + filteredProjects.length + (quickCreateTarget ? 1 : 0)
   const activeCursor = totalItems > 0 ? Math.min(cursor, totalItems - 1) : 0
 
   useEffect(() => {
@@ -224,10 +232,17 @@ export const ProjectPicker = memo(function ProjectPicker({
       e.preventDefault()
       setCursor((c) => Math.max(c - 1, 0))
     } else if (e.key === 'Enter') {
-      if (activeCursor < filteredProjects.length && filteredProjects[activeCursor]) {
+      if (showNoProjectRow && activeCursor === 0) {
         e.preventDefault()
-        pickProject(filteredProjects[activeCursor])
-      } else if (quickCreateTarget && activeCursor === filteredProjects.length) {
+        pickProject(null)
+      } else if (
+        activeCursor >= projectOffset &&
+        activeCursor < projectOffset + filteredProjects.length &&
+        filteredProjects[activeCursor - projectOffset]
+      ) {
+        e.preventDefault()
+        pickProject(filteredProjects[activeCursor - projectOffset])
+      } else if (quickCreateTarget && activeCursor === projectOffset + filteredProjects.length) {
         e.preventDefault()
         openCreateProject(quickCreateTarget.raw)
       }
@@ -249,16 +264,16 @@ export const ProjectPicker = memo(function ProjectPicker({
       <button
         ref={triggerRef}
         type="button"
-        className={`pill project-pill ${open ? 'open' : ''}`}
+        className={`pill project-pill ${!project ? 'is-projectless' : ''} ${open ? 'open' : ''}`}
         onClick={toggleMenu}
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        title={project ? tilde(project.path, home) : 'Home directory (~)'}
+        title={project ? tilde(project.path, home) : 'No project — isolated temporary workspace'}
       >
-        <FolderIcon />
+        {project ? <FolderIcon /> : <ChatOnlyIcon />}
         <span className="pill-text">
-          {project ? project.name : loading && projects === null ? 'Loading…' : '~'}
+          {project ? project.name : loading && projects === null ? 'Loading…' : 'No project'}
         </span>
         {project?.branch && <span className="pill-sub">{project.branch}</span>}
         <ChevronIcon />
@@ -388,28 +403,46 @@ export const ProjectPicker = memo(function ProjectPicker({
                 </button>
               </div>
               <ul className="popover-list" ref={listRef} role="listbox" aria-label="Projects">
-                {filteredProjects.map((p, i) => (
+                {showNoProjectRow && (
                   <li
-                    key={p.path}
                     role="option"
-                    aria-selected={project?.path === p.path}
-                    className={`${i === activeCursor ? 'cursor' : ''} ${project?.path === p.path ? 'active' : ''}`}
-                    onMouseEnter={() => setCursor(i)}
-                    onClick={() => pickProject(p)}
+                    aria-selected={project === null}
+                    className={`no-project-row ${filteredProjects.length ? 'has-bottom-sep' : ''} ${activeCursor === 0 ? 'cursor' : ''} ${project === null ? 'active' : ''}`}
+                    onMouseEnter={() => setCursor(0)}
+                    onClick={() => pickProject(null)}
                   >
                     <div className="pop-row-main">
-                      <span className="pname">{p.name}</span>
-                      {p.branch && <span className="tag">{p.branch}</span>}
+                      <ChatOnlyIcon />
+                      <span className="pname">No project</span>
                     </div>
-                    <span className="muted pop-path">{tilde(p.path, home)}</span>
+                    <span className="muted pop-path">Isolated temporary workspace</span>
                   </li>
-                ))}
+                )}
+                {filteredProjects.map((p, i) => {
+                  const idx = i + projectOffset
+                  return (
+                    <li
+                      key={p.path}
+                      role="option"
+                      aria-selected={project?.path === p.path}
+                      className={`${idx === activeCursor ? 'cursor' : ''} ${project?.path === p.path ? 'active' : ''}`}
+                      onMouseEnter={() => setCursor(idx)}
+                      onClick={() => pickProject(p)}
+                    >
+                      <div className="pop-row-main">
+                        <span className="pname">{p.name}</span>
+                        {p.branch && <span className="tag">{p.branch}</span>}
+                      </div>
+                      <span className="muted pop-path">{tilde(p.path, home)}</span>
+                    </li>
+                  )
+                })}
                 {quickCreateTarget && (
                   <li
                     role="option"
                     aria-selected={false}
-                    className={`create-row ${filteredProjects.length ? 'has-sep' : ''} ${activeCursor === filteredProjects.length ? 'cursor' : ''}`}
-                    onMouseEnter={() => setCursor(filteredProjects.length)}
+                    className={`create-row ${filteredProjects.length || showNoProjectRow ? 'has-sep' : ''} ${activeCursor === projectOffset + filteredProjects.length ? 'cursor' : ''}`}
+                    onMouseEnter={() => setCursor(projectOffset + filteredProjects.length)}
                     onClick={() => openCreateProject(quickCreateTarget.raw)}
                   >
                     <div className="pop-row-main">
@@ -419,7 +452,7 @@ export const ProjectPicker = memo(function ProjectPicker({
                     <span className="muted pop-path">{quickCreateTarget.preview}</span>
                   </li>
                 )}
-                {projects && !filteredProjects.length && !quickCreateTarget && (
+                {projects && !filteredProjects.length && !quickCreateTarget && !showNoProjectRow && (
                   <li className="muted none">No matching repos</li>
                 )}
               </ul>
@@ -431,13 +464,15 @@ export const ProjectPicker = memo(function ProjectPicker({
                 >
                   + New project
                 </button>
-                <button
-                  type="button"
-                  className="ghost-btn"
-                  onClick={() => pickProject(null)}
-                >
-                  Use home (~)
-                </button>
+                {project !== null && (
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    onClick={() => pickProject(null)}
+                  >
+                    No project
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -454,6 +489,19 @@ function FolderIcon() {
         d="M1.75 3.75A1.25 1.25 0 0 1 3 2.5h3.1c.36 0 .7.16.94.44l.72.81c.24.28.58.44.94.44H13a1.25 1.25 0 0 1 1.25 1.25v6.81A1.25 1.25 0 0 1 13 13.5H3a1.25 1.25 0 0 1-1.25-1.25V3.75Z"
         stroke="currentColor"
         strokeWidth="1.35"
+      />
+    </svg>
+  )
+}
+
+function ChatOnlyIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 4.25A1.75 1.75 0 0 1 4.25 2.5h7.5a1.75 1.75 0 0 1 1.75 1.75v5.5a1.75 1.75 0 0 1-1.75 1.75H6.2l-2.7 2v-2H4.25A1.75 1.75 0 0 1 2.5 9.75v-5.5Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
       />
     </svg>
   )

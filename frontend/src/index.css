@@ -2699,6 +2699,14 @@ pre.code.wrap {
   white-space: nowrap;
 }
 
+.popover-list li.no-project-row.has-bottom-sep {
+  margin-bottom: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 .popover-list li.create-row.has-sep {
   margin-top: 4px;
   padding-top: 8px;

@@ -57,6 +57,9 @@ export function SessionView({
     return () => mq.removeEventListener('change', sync)
   }, [])
 
+  const hasProject = Boolean(session.project)
+  const visibleTabs: PanelTab[] = hasProject ? TABS : ['files', 'shell']
+
   const [rightTab, setRightTab] = useState<PanelTab | null>(null)
   const [rightExpanded, setRightExpanded] = useState(false)
   const [splitPct, setSplitPct] = useState<number>(loadSplitPct)
@@ -68,7 +71,7 @@ export function SessionView({
   const [openTarget, setOpenTarget] = useState<OpenFileTarget | null>(null)
   const seqRef = useRef(0)
   const bodyRef = useRef<HTMLDivElement>(null)
-  const changes = useChanges(session)
+  const changes = useChanges(session, hasProject)
 
   const closePanel = useCallback(() => {
     setRightTab(null)
@@ -106,13 +109,13 @@ export function SessionView({
         if (rightTab) {
           closePanel()
         } else {
-          openTab('changes')
+          openTab(hasProject ? 'changes' : 'files')
         }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [rightTab, openTab, closePanel])
+  }, [rightTab, openTab, closePanel, hasProject])
 
   function startResize(e: React.PointerEvent) {
     if (compact || rightExpanded || !bodyRef.current) return
@@ -177,7 +180,7 @@ export function SessionView({
             session={session}
             active={primaryActive}
             onOpenFile={handleOpenFile}
-            onTurnFinished={changes.refresh}
+            onTurnFinished={hasProject ? changes.refresh : undefined}
           />
         </section>
 
@@ -247,7 +250,7 @@ export function SessionView({
                 <Files sessionId={session.id} openTarget={openTarget} />
               </div>
             )}
-            {rightTab === 'changes' && (
+            {hasProject && rightTab === 'changes' && (
               <div className="pane">
                 <Changes
                   session={session}
@@ -263,7 +266,7 @@ export function SessionView({
 
         <nav className="right-sidenav" aria-label="Session panels">
           <div className="right-sidenav-tabs">
-            {TABS.map((t) => {
+            {visibleTabs.map((t) => {
               const isActive = rightTab === t
               return (
                 <button
@@ -309,30 +312,32 @@ export function SessionView({
   )
 }
 
-function useChanges(session: SessionInfo) {
+function useChanges(session: SessionInfo, enabled: boolean) {
   const [base, setBase] = useState<DiffBase>(session.worktree && session.base_ref ? 'fork' : 'head')
   const [state, setState] = useState<ChangesState | null>(null)
   const seq = useRef(0)
 
   const refresh = useCallback(() => {
+    if (!enabled) return
     const n = ++seq.current
     api
       .changes(session.id, base)
       .then((files) => n === seq.current && setState({ base, files, at: Date.now() }))
       .catch((e) => n === seq.current && setState({ base, error: (e as Error).message }))
-  }, [session.id, base])
+  }, [session.id, base, enabled])
 
   useEffect(() => {
+    if (!enabled) return
     refresh()
-  }, [refresh])
+  }, [refresh, enabled])
 
   const prevStatus = useRef(session.status)
   useEffect(() => {
-    if (prevStatus.current === 'working' && session.status !== 'working') refresh()
+    if (enabled && prevStatus.current === 'working' && session.status !== 'working') refresh()
     prevStatus.current = session.status
-  }, [session.status, refresh])
+  }, [session.status, refresh, enabled])
 
-  const count = state?.base === base && 'files' in state ? state.files.length : 0
+  const count = enabled && state?.base === base && 'files' in state ? state.files.length : 0
   return { base, setBase, state, refresh, count }
 }
 

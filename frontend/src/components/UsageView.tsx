@@ -362,7 +362,7 @@ function SessionUsageRow({
           {ctx?.model && <span className="tag">{ctx.model}</span>}
         </div>
         <div className="usage-session-meta muted">
-          {[s.project, s.branch].filter(Boolean).join(' · ') || STATUS_LABEL[s.status]}
+          {[s.project ?? 'No project', s.branch].filter(Boolean).join(' · ')}
         </div>
       </div>
       <div className="usage-session-ctx">

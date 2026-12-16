@@ -20,10 +20,29 @@ import { useSlashMenu } from '../hooks/useSlashMenu'
 import { ComposerBar } from './ComposerBar'
 import type { SelectedProject } from './ProjectPicker'
 
-function startingProject(s: SessionInfo | undefined): SelectedProject | undefined {
-  if (!s) return undefined
+const LAST_PROJECTLESS_KEY = 'lemon.ui.lastProjectless'
+
+function loadLastProjectless(): boolean {
+  try {
+    return localStorage.getItem(LAST_PROJECTLESS_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function saveLastProjectless(v: boolean) {
+  try {
+    if (v) localStorage.setItem(LAST_PROJECTLESS_KEY, '1')
+    else localStorage.removeItem(LAST_PROJECTLESS_KEY)
+  } catch {
+  }
+}
+
+function startingProject(s: SessionInfo | undefined): SelectedProject | null | undefined {
+  if (!s) return loadLastProjectless() ? null : undefined
+  if (!s.project) return null
   const path = s.worktree ? s.repo : s.cwd
-  if (!path) return undefined
+  if (!path) return null
   const name = path.split('/').filter(Boolean).pop() ?? path
   return {
     name,
@@ -279,7 +298,12 @@ export function NewSessionComposer({
           instructions: settings.naming.instructions.trim() || undefined,
         },
       })
-      if (project?.path) markProjectUsed(project.path)
+      if (project?.path) {
+        markProjectUsed(project.path)
+        saveLastProjectless(false)
+      } else {
+        saveLastProjectless(true)
+      }
       if (!mountedRef.current) return
       onCreated(s)
     } catch (e) {
@@ -309,7 +333,7 @@ export function NewSessionComposer({
       {variant === 'page' && (
         <div className="composer-hero">
           <h2>What do you want to work on?</h2>
-          <p className="muted">Pick a project and agent to start a new session.</p>
+          <p className="muted">Pick an agent and optional project to start a new session.</p>
         </div>
       )}
 
@@ -328,7 +352,11 @@ export function NewSessionComposer({
             ref={textareaRef}
             className="composer-textarea"
             rows={variant === 'page' ? 3 : 3}
-            placeholder='Describe what you want to work on, or type / for commands…'
+            placeholder={
+              project
+                ? 'Describe what you want to work on, or type / for commands…'
+                : 'Ask anything, or type / for commands…'
+            }
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={onTextareaKeyDown}

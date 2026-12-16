@@ -793,16 +793,25 @@ fn load_agy_summary_map(agy_dir: &Path) -> HashMap<String, (Option<String>, Opti
     map
 }
 
+fn is_scratch_chat_path(path: &Path) -> bool {
+    path.parent().is_some_and(|parent| parent.ends_with(".lemon/chats"))
+}
+
 fn project_label_from_path(path: Option<&str>, fallback: &str) -> String {
-    path.and_then(|p| {
+    if let Some(p) = path {
         let trimmed = p.trim_end_matches('/');
-        Path::new(trimmed)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    })
-    .unwrap_or_else(|| fallback.to_string())
+        let pb = Path::new(trimmed);
+        if is_scratch_chat_path(pb) {
+            return "No project".to_string();
+        }
+        if let Some(name) = pb.file_name().and_then(|n| n.to_str()).filter(|s| !s.is_empty()) {
+            return name.to_string();
+        }
+    }
+    if fallback.contains("--lemon-chats-") || fallback.contains("-lemon-chats-") {
+        return "No project".to_string();
+    }
+    fallback.to_string()
 }
 
 fn parse_claude_stats(path: &Path, mtime_ms: u64) -> Option<TranscriptRecord> {
@@ -2095,5 +2104,17 @@ mod tests {
         assert_eq!(stats_today.totals.total_tokens, 2250);
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn scratch_chat_paths_group_under_no_project() {
+        assert_eq!(
+            project_label_from_path(Some("/home/alice/.lemon/chats/550e8400-e29b-41d4-a716-446655440000"), "unknown"),
+            "No project"
+        );
+        assert_eq!(
+            project_label_from_path(Some("/home/alice/dev/lemon"), "unknown"),
+            "lemon"
+        );
     }
 }

@@ -108,22 +108,24 @@ export const ComposerBar = memo(function ComposerBar({
           />
         )}
 
-        <button
-          type="button"
-          className={`pill wt-pill ${effectiveWorktree ? 'on' : ''}`}
-          onClick={onToggleWorktree}
-          disabled={busy || !canWorktree}
-          title={
-            !canWorktree
-              ? 'Select a git repository to use worktrees'
-              : effectiveWorktree
-                ? 'Creates an isolated git worktree & branch (click to run directly in repo)'
-                : 'Runs directly in project directory (click to isolate in a worktree)'
-          }
-        >
-          <BranchIcon />
-          <span className="pill-text">{effectiveWorktree ? 'Worktree' : 'Direct'}</span>
-        </button>
+        {project && (
+          <button
+            type="button"
+            className={`pill wt-pill ${effectiveWorktree ? 'on' : ''}`}
+            onClick={onToggleWorktree}
+            disabled={busy || !canWorktree}
+            title={
+              !canWorktree
+                ? 'Select a git repository to use worktrees'
+                : effectiveWorktree
+                  ? 'Creates an isolated git worktree & branch (click to run directly in repo)'
+                  : 'Runs directly in project directory (click to isolate in a worktree)'
+            }
+          >
+            <BranchIcon />
+            <span className="pill-text">{effectiveWorktree ? 'Worktree' : 'Direct'}</span>
+          </button>
+        )}
       </div>
 
       <div className="composer-submit-group">
