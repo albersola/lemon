@@ -18,6 +18,7 @@ export type Effort = keyof typeof EFFORT_LABELS
 export type EffortSelection = Effort
 
 export const DEFAULT_EFFORT: EffortSelection = 'high'
+export const DEFAULT_NAMING_EFFORT: EffortSelection = 'low'
 
 export type AgentModelSelection = {
   model: string
@@ -28,6 +29,7 @@ export type ModelOption = {
   id: string
   label: string
   effortLevels?: readonly Effort[]
+  fast?: boolean
 }
 
 type SessionMode = {
@@ -40,6 +42,7 @@ export type AgentDef = {
   label: string
   color: string
   models: ModelOption[]
+  defaultNamingModel: string
   effortLevels: readonly Effort[]
   modes: readonly SessionMode[]
 }
@@ -58,24 +61,26 @@ export const AGENTS: AgentDef[] = [
     id: 'claude',
     label: 'Claude',
     color: '#e59956',
+    defaultNamingModel: 'haiku',
     effortLevels: standardEfforts,
     modes: STANDARD_MODES,
     models: [
       { id: 'opus', label: 'Opus 5.5' },
       { id: 'sonnet', label: 'Sonnet 5.5' },
-      { id: 'haiku', label: 'Haiku 5.5' },
+      { id: 'haiku', label: 'Haiku 5.5', fast: true },
     ],
   },
   {
     id: 'agy',
     label: 'Agy',
     color: '#7aa7ff',
+    defaultNamingModel: 'gemini-4-hydrogen',
     effortLevels: standardEfforts,
     modes: STANDARD_MODES,
     models: [
       { id: 'gemini-4-neon', label: 'Gemini 4 Neon', effortLevels: ['low', 'medium', 'high', 'xhigh'] },
       { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', effortLevels: ['low', 'medium', 'high'] },
-      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', effortLevels: ['low', 'medium', 'high', 'xhigh'] },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', effortLevels: ['low', 'medium', 'high', 'xhigh'], fast: true },
       { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', effortLevels: ['low', 'medium', 'high'] },
       { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', effortLevels: ['low', 'medium', 'high'] },
       { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', effortLevels: [] },
@@ -87,6 +92,7 @@ export const AGENTS: AgentDef[] = [
     id: 'codex',
     label: 'Codex',
     color: '#5cc98f',
+    defaultNamingModel: 'gpt-6-luna',
     effortLevels: codexEfforts,
     modes: STANDARD_MODES,
     models: [
@@ -97,8 +103,8 @@ export const AGENTS: AgentDef[] = [
       { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' },
       { id: 'gpt-6-astra', label: 'GPT-6-Astra' },
       { id: 'gpt-6-sol', label: 'GPT-6-Sol' },
-      { id: 'gpt-6-luna', label: 'GPT-6-Luna', effortLevels: standardEfforts },
-      { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', effortLevels: standardEfforts },
+      { id: 'gpt-6-luna', label: 'GPT-6-Luna', effortLevels: standardEfforts, fast: true },
+      { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', effortLevels: standardEfforts, fast: true },
     ],
   },
 ]
@@ -136,12 +142,17 @@ export function getEffortLevels(agent: AgentDef, model?: ModelOption) {
   return model?.effortLevels ?? agent.effortLevels
 }
 
-export function resolveEffort(agent: AgentDef, model: ModelOption | undefined, effort: unknown): EffortSelection {
+export function resolveEffort(
+  agent: AgentDef,
+  model: ModelOption | undefined,
+  effort: unknown,
+  fallback: EffortSelection = DEFAULT_EFFORT,
+): EffortSelection {
   const levels = getEffortLevels(agent, model)
-  if (levels.length === 0) return DEFAULT_EFFORT
+  if (levels.length === 0) return fallback
   const matched = levels.find((level) => level === effort)
   if (matched) return matched
-  return levels.includes(DEFAULT_EFFORT) ? DEFAULT_EFFORT : levels[0]
+  return levels.includes(fallback) ? fallback : levels[0]
 }
 
 function normalizeModeId(value: unknown): string {
@@ -174,26 +185,52 @@ export function resolveAgentSelection(
   }
 }
 
-export const NAMING_MODELS: Record<NamingAgentId, { id: string; label: string; hint: string }[]> = {
-  claude: [
-    { id: 'haiku', label: 'Claude Haiku', hint: 'Fastest one-shot naming via claude -p' },
-    { id: 'sonnet', label: 'Claude Sonnet 5.5', hint: 'Higher accuracy, slightly slower' },
-  ],
-  agy: [
-    { id: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)', hint: 'Fastest Gemini 4 naming via agy -p' },
-    { id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)', hint: 'Balanced naming via agy -p' },
-    { id: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low)', hint: 'Claude via agy -p' },
-  ],
-  codex: [
-    { id: 'gpt-6.2-mini', label: 'GPT-6.2 Mini', hint: 'Fast one-shot naming via codex exec' },
-    { id: 'gpt-6.2-codex', label: 'GPT-6.2 Codex', hint: 'Codex coding model via codex exec' },
-  ],
+export function getDefaultNamingSelection(agent: AgentDef | AgentId): AgentModelSelection {
+  const def = typeof agent === 'string' ? getAgentDef(agent) : agent
+  const model = def.models.find((m) => m.id === def.defaultNamingModel) ?? def.models[0]
+  return {
+    model: model?.id ?? '',
+    effort: resolveEffort(def, model, DEFAULT_NAMING_EFFORT, DEFAULT_NAMING_EFFORT),
+  }
+}
+
+export function resolveNamingSelection(
+  agent: AgentDef,
+  modelId: unknown,
+  effort: unknown,
+): AgentModelSelection {
+  const rawModel = typeof modelId === 'string' ? modelId.trim() : ''
+  let matched = rawModel ? agent.models.find((m) => m.id === rawModel) : undefined
+  let resolvedEffort = effort
+
+  if (!matched && rawModel && agent.id === 'agy') {
+    for (const candidate of agent.models) {
+      const variant = candidate.effortLevels?.find((level) => rawModel === `${candidate.id}-${level}`)
+      if (variant) {
+        matched = candidate
+        if (typeof effort !== 'string' || !effort.trim()) {
+          resolvedEffort = variant
+        }
+        break
+      }
+    }
+  }
+
+  if (!matched) {
+    return getDefaultNamingSelection(agent)
+  }
+
+  return {
+    model: matched.id,
+    effort: resolveEffort(agent, matched, resolvedEffort, DEFAULT_NAMING_EFFORT),
+  }
 }
 
 export type NamingSettings = {
   enabled: boolean
   agent: NamingAgentId
   model: string
+  effort: EffortSelection
   instructions: string
 }
 
@@ -230,6 +267,7 @@ export const DEFAULT_SETTINGS: LemonSettings = {
     enabled: true,
     agent: 'claude',
     model: 'haiku',
+    effort: DEFAULT_NAMING_EFFORT,
     instructions: '',
   },
 }
@@ -345,7 +383,7 @@ export function normalizeSettings(parsed: Partial<LemonSettings> | null | undefi
     effort = DEFAULT_EFFORT
   }
   const requestedNamingAgent: NamingAgentId =
-    parsed.naming?.agent && parsed.naming.agent in NAMING_MODELS
+    parsed.naming?.agent && AGENTS.some((a) => a.id === parsed.naming?.agent)
       ? parsed.naming.agent
       : DEFAULT_SETTINGS.naming.agent
   const theme: ThemeMode = parsed.theme === 'light' ? 'light' : 'dark'
@@ -353,7 +391,11 @@ export function normalizeSettings(parsed: Partial<LemonSettings> | null | undefi
     enabledAgents.length === 0 || enabledAgents.some((a) => a.id === requestedNamingAgent)
       ? requestedNamingAgent
       : enabledAgents[0].id
+  const namingAgentDef = getAgentDef(namingAgent)
   const namingAgentSwitched = namingAgent !== requestedNamingAgent
+  const namingSelection = namingAgentSwitched
+    ? getDefaultNamingSelection(namingAgentDef)
+    : resolveNamingSelection(namingAgentDef, parsed.naming?.model, parsed.naming?.effort)
   return {
     theme,
     defaultAgent,
@@ -377,10 +419,8 @@ export function normalizeSettings(parsed: Partial<LemonSettings> | null | undefi
     naming: {
       enabled: typeof parsed.naming?.enabled === 'boolean' ? parsed.naming.enabled : DEFAULT_SETTINGS.naming.enabled,
       agent: namingAgent,
-      model:
-        !namingAgentSwitched && typeof parsed.naming?.model === 'string' && parsed.naming.model.trim()
-          ? parsed.naming.model
-          : NAMING_MODELS[namingAgent][0].id,
+      model: namingSelection.model,
+      effort: namingSelection.effort,
       instructions: typeof parsed.naming?.instructions === 'string' ? parsed.naming.instructions : '',
     },
   }

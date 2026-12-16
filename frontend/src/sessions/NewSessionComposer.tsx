@@ -260,6 +260,9 @@ export function NewSessionComposer({
     setError(null)
     try {
       const hasEffort = getEffortLevels(agentDef, activeModel).length > 0
+      const namingAgentDef = getAgentDef(settings.naming.agent)
+      const namingModelDef = namingAgentDef.models.find((m) => m.id === settings.naming.model)
+      const namingHasEffort = getEffortLevels(namingAgentDef, namingModelDef).length > 0
       const s = await api.createSession({
         agent,
         chat_model: activeModel?.id,
@@ -272,6 +275,7 @@ export function NewSessionComposer({
           enabled: settings.naming.enabled,
           agent: settings.naming.agent,
           model: settings.naming.model || undefined,
+          effort: namingHasEffort ? settings.naming.effort : undefined,
           instructions: settings.naming.instructions.trim() || undefined,
         },
       })

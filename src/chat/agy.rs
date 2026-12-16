@@ -29,6 +29,27 @@ fn supported_efforts(model: &str) -> &'static [&'static str] {
     }
 }
 
+pub fn resolve_model_args(model: &str, effort: Option<&str>, fallback_effort: Option<&str>) -> Vec<String> {
+    let mut args = Vec::new();
+    let efforts = supported_efforts(model);
+    let valid_effort = effort.filter(|e| efforts.contains(e));
+    if let Some(def_var) = default_variant(model) {
+        let variant = valid_effort
+            .or_else(|| fallback_effort.filter(|e| efforts.contains(e)))
+            .unwrap_or(def_var);
+        args.push("--model".into());
+        args.push(format!("{model}-{variant}"));
+    } else {
+        args.push("--model".into());
+        args.push(model.into());
+        if let Some(eff) = valid_effort {
+            args.push("--effort".into());
+            args.push(eff.into());
+        }
+    }
+    args
+}
+
 pub fn build_args(req: &TurnRequest) -> Vec<String> {
     let mut args = vec!["--output-format".into(), "stream-json".into()];
 
@@ -49,20 +70,7 @@ pub fn build_args(req: &TurnRequest) -> Vec<String> {
         .filter(|s| !s.is_empty() && *s != "default");
 
     if let Some(model) = raw_model {
-        let efforts = supported_efforts(model);
-        let valid_effort = raw_effort.filter(|e| efforts.contains(e));
-        if let Some(def_var) = default_variant(model) {
-            let variant = valid_effort.unwrap_or(def_var);
-            args.push("--model".into());
-            args.push(format!("{model}-{variant}"));
-        } else {
-            args.push("--model".into());
-            args.push(model.into());
-            if let Some(eff) = valid_effort {
-                args.push("--effort".into());
-                args.push(eff.into());
-            }
-        }
+        args.extend(resolve_model_args(model, raw_effort, None));
     } else if let Some(eff) = raw_effort {
         args.push("--effort".into());
         args.push(eff.into());

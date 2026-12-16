@@ -397,6 +397,7 @@ export const api = {
       enabled: boolean
       agent: string
       model?: string
+      effort?: string
       instructions?: string
     }
   }) => request<SessionInfo>('POST', '/api/sessions', req),

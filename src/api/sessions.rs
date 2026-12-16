@@ -35,6 +35,7 @@ pub struct NamingOpts {
     enabled: bool,
     agent: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     instructions: Option<String>,
 }
 
@@ -238,10 +239,52 @@ fn parse_naming_json(stdout: &str) -> Option<(Option<String>, Option<String>)> {
 }
 
 const CLI_NAMING_TIMEOUT: Duration = Duration::from_secs(12);
+const CLAUDE_NAMING_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+const CODEX_NAMING_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
+
+fn build_naming_command(agent: &str, model: Option<&str>, effort: Option<&str>, quoted_prompt: &str) -> Option<String> {
+    let effort = effort.map(str::trim).filter(|s| !s.is_empty() && *s != "default");
+    match agent {
+        "claude" => {
+            let m = shell_quote(model.unwrap_or("haiku"));
+            let eff = effort
+                .filter(|e| CLAUDE_NAMING_EFFORTS.contains(e))
+                .unwrap_or("low");
+            Some(format!(
+                "claude -p --no-session-persistence --tools '' --model {m} --effort {} {quoted_prompt}",
+                shell_quote(eff)
+            ))
+        }
+        "agy" => {
+            let base_model = model.unwrap_or("gemini-4-hydrogen");
+            let flags = crate::chat::agy::resolve_model_args(base_model, effort, Some("low"))
+                .into_iter()
+                .map(|a| shell_quote(&a))
+                .collect::<Vec<_>>()
+                .join(" ");
+            Some(format!("agy -p --disable-slash-commands {flags} {quoted_prompt}"))
+        }
+        "codex" => {
+            let m = shell_quote(model.unwrap_or("gpt-6-luna"));
+            let eff = effort
+                .filter(|e| CODEX_NAMING_EFFORTS.contains(e))
+                .unwrap_or("low");
+            let eff_cfg = shell_quote(&format!(r#"model_reasoning_effort="{eff}""#));
+            Some(format!(
+                "codex exec --skip-git-repo-check -m {m} -c {eff_cfg} {quoted_prompt}"
+            ))
+        }
+        other => {
+            tracing::warn!(agent = other, "unsupported naming CLI agent, using fallback");
+            None
+        }
+    }
+}
 
 async fn cli_derive_names(prompt: &str, opts: &NamingOpts) -> Option<(Option<String>, Option<String>)> {
     let agent = opts.agent.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("claude");
     let model = opts.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let effort = opts.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let extra = opts
         .instructions
         .as_deref()
@@ -257,25 +300,7 @@ async fn cli_derive_names(prompt: &str, opts: &NamingOpts) -> Option<(Option<Str
     );
 
     let quoted = shell_quote(&meta_prompt);
-    let model_arg = model.map(shell_quote);
-    let cmd_str = match agent {
-        "claude" => match model_arg {
-            Some(m) => format!("claude -p --no-session-persistence --tools '' --model {m} {quoted}"),
-            None => format!("claude -p --no-session-persistence --tools '' --model haiku {quoted}"),
-        },
-        "agy" => match model_arg {
-            Some(m) => format!("agy -p --disable-slash-commands --model {m} {quoted}"),
-            None => format!("agy -p --disable-slash-commands --model gemini-4-carbon-low {quoted}"),
-        },
-        "codex" => match model_arg {
-            Some(m) => format!("codex exec --skip-git-repo-check -m {m} {quoted}"),
-            None => format!("codex exec --skip-git-repo-check {quoted}"),
-        },
-        other => {
-            tracing::warn!(agent = other, "unsupported naming CLI agent, using fallback");
-            return None;
-        }
-    };
+    let cmd_str = build_naming_command(agent, model, effort, &quoted)?;
 
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     let started = std::time::Instant::now();
@@ -312,6 +337,7 @@ async fn cli_derive_names(prompt: &str, opts: &NamingOpts) -> Option<(Option<Str
     tracing::info!(
         agent,
         ?model,
+        ?effort,
         elapsed_ms = started.elapsed().as_millis(),
         ok = parsed.is_some(),
         "cli naming finished"
@@ -606,5 +632,33 @@ mod tests {
         assert!(branch.starts_with("fix/"));
         assert!(!looks_like_branch(&title));
         assert!(title.starts_with("Arregla"));
+    }
+
+    #[test]
+    fn naming_commands_use_lightweight_defaults_and_effort() {
+        assert_eq!(
+            build_naming_command("claude", None, None, "'p'").as_deref(),
+            Some("claude -p --no-session-persistence --tools '' --model 'haiku' --effort 'low' 'p'")
+        );
+        assert_eq!(
+            build_naming_command("agy", None, None, "'p'").as_deref(),
+            Some("agy -p --disable-slash-commands '--model' 'gemini-4-hydrogen-low' 'p'")
+        );
+        assert_eq!(
+            build_naming_command("agy", Some("gemini-4-neon"), Some("medium"), "'p'").as_deref(),
+            Some("agy -p --disable-slash-commands '--model' 'gemini-4-neon-medium' 'p'")
+        );
+        assert_eq!(
+            build_naming_command("agy", Some("gemini-pro-orchestrator-neon"), Some("low"), "'p'").as_deref(),
+            Some("agy -p --disable-slash-commands '--model' 'gemini-pro-orchestrator-neon' 'p'")
+        );
+        assert_eq!(
+            build_naming_command("codex", None, None, "'p'").as_deref(),
+            Some(r#"codex exec --skip-git-repo-check -m 'gpt-6-luna' -c 'model_reasoning_effort="low"' 'p'"#)
+        );
+        assert_eq!(
+            build_naming_command("codex", Some("gpt-5.6-luna"), Some("medium"), "'p'").as_deref(),
+            Some(r#"codex exec --skip-git-repo-check -m 'gpt-5.6-luna' -c 'model_reasoning_effort="medium"' 'p'"#)
+        );
     }
 }

@@ -7,13 +7,13 @@ import { useProviderUpdates } from '../hooks/useProviders'
 import {
   AGENTS,
   DEFAULT_EFFORT,
+  DEFAULT_NAMING_EFFORT,
   EFFORT_LABELS,
-  NAMING_MODELS,
   getAgentDef,
+  getDefaultNamingSelection,
   getEffortLevels,
   getEnabledAgents,
   getVisibleModels,
-  isProviderEnabled,
   resolveAgentSelection,
   resolveEffort,
   resolveMode,
@@ -40,12 +40,6 @@ type NavItem = {
   description: string
   icon: ReactNode
 }
-
-const NAMING_AGENTS: { id: NamingAgentId; label: string; color: string }[] = [
-  { id: 'claude', label: 'Claude', color: '#e59956' },
-  { id: 'agy', label: 'Agy', color: '#7aa7ff' },
-  { id: 'codex', label: 'Codex', color: '#5cc98f' },
-]
 
 const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   {
@@ -142,10 +136,23 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
   const activeNav = ALL_NAV_ITEMS.find((item) => item.id === section) ?? ALL_NAV_ITEMS[0]
   const enabledAgents = getEnabledAgents(settings)
   const activeAgents = enabledAgents.length > 0 ? enabledAgents : AGENTS
-  const activeNamingAgents = NAMING_AGENTS.filter(
-    (a) => enabledAgents.length === 0 || isProviderEnabled(a.id, settings),
+  const namingAgentDef = getAgentDef(settings.naming.agent)
+  const namingModel =
+    namingAgentDef.models.find((m) => m.id === settings.naming.model) ?? namingAgentDef.models[0]
+  const hasNamingEffort = getEffortLevels(namingAgentDef, namingModel).length > 0
+  const resolvedNamingEffort = resolveEffort(
+    namingAgentDef,
+    namingModel,
+    settings.naming.effort,
+    DEFAULT_NAMING_EFFORT,
   )
-  const namingModels = NAMING_MODELS[settings.naming.agent]
+  const fastNamingDefault = getDefaultNamingSelection(namingAgentDef)
+  const isFastNamingDefault =
+    namingModel?.id === fastNamingDefault.model &&
+    (!hasNamingEffort || resolvedNamingEffort === fastNamingDefault.effort)
+  const namingPreview = `${namingAgentDef.label} · ${namingModel?.label ?? ''}${
+    hasNamingEffort ? ` (${EFFORT_LABELS[resolvedNamingEffort]})` : ''
+  }`
   const defaultAgentDef = getAgentDef(settings.defaultAgent)
   const defaultAgentModels = getVisibleModels(defaultAgentDef, settings)
   const defaultModel = defaultAgentModels.find((m) => m.id === settings.defaultModel) ?? defaultAgentModels[0]
@@ -162,12 +169,47 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
   }
 
   function setNamingAgent(agent: NamingAgentId) {
+    const sel = getDefaultNamingSelection(agent)
     setSettings({
       ...settings,
       naming: {
         ...settings.naming,
         agent,
-        model: NAMING_MODELS[agent][0].id,
+        model: sel.model,
+        effort: sel.effort,
+      },
+    })
+  }
+
+  function setNamingModel(nextModelId: string) {
+    const model = namingAgentDef.models.find((m) => m.id === nextModelId)
+    setSettings({
+      ...settings,
+      naming: {
+        ...settings.naming,
+        model: nextModelId,
+        effort: resolveEffort(namingAgentDef, model, settings.naming.effort, DEFAULT_NAMING_EFFORT),
+      },
+    })
+  }
+
+  function setNamingEffort(nextEffort: string) {
+    setSettings({
+      ...settings,
+      naming: {
+        ...settings.naming,
+        effort: resolveEffort(namingAgentDef, namingModel, nextEffort, DEFAULT_NAMING_EFFORT),
+      },
+    })
+  }
+
+  function resetNamingToFastDefault() {
+    setSettings({
+      ...settings,
+      naming: {
+        ...settings.naming,
+        model: fastNamingDefault.model,
+        effort: fastNamingDefault.effort,
       },
     })
   }
@@ -405,6 +447,7 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                           enabledProviders={settings.enabledProviders}
                           allowAgentSwitch
                           direction="auto"
+                          align="right"
                           onSelectAgent={setDefaultAgent}
                           onSelectModel={setDefaultModel}
                           onSelectEffort={setDefaultEffort}
@@ -555,64 +598,46 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                   <div className={`settings-fields ${settings.naming.enabled ? '' : 'dimmed'}`}>
                     <div className="setting-row">
                       <div className="setting-label">
-                        <span>Naming CLI</span>
-                        <span className="muted">Which installed CLI generates names</span>
+                        <span>Provider, model &amp; effort</span>
+                        <span className="muted">
+                          Uses all registered models; switching provider picks its lightweight model at Low effort
+                        </span>
                       </div>
-                      <div className="segmented">
-                        {activeNamingAgents.map((a) => (
-                          <button
-                            key={a.id}
-                            type="button"
-                            disabled={!settings.naming.enabled}
-                            className={settings.naming.agent === a.id ? 'on' : ''}
-                            onClick={() => setNamingAgent(a.id)}
-                          >
-                            <span className="agent-dot" style={{ background: a.color }} />
-                            {a.label}
-                          </button>
-                        ))}
-                      </div>
+                      <AgentModelPicker
+                        agent={settings.naming.agent}
+                        modelId={settings.naming.model}
+                        effort={resolvedNamingEffort}
+                        hiddenModels={settings.hiddenModels}
+                        enabledProviders={settings.enabledProviders}
+                        allowAgentSwitch
+                        ignoreHiddenModels
+                        highlightFast
+                        defaultEffort={DEFAULT_NAMING_EFFORT}
+                        direction="auto"
+                        align="right"
+                        disabled={!settings.naming.enabled}
+                        onSelectAgent={setNamingAgent}
+                        onSelectModel={setNamingModel}
+                        onSelectEffort={setNamingEffort}
+                      />
                     </div>
 
-                    <div className="setting-row">
-                      <div className="setting-label">
-                        <span>Fast model</span>
-                        <span className="muted">Pick a lightweight model for low latency</span>
-                      </div>
-                      <div className="setting-control-col">
-                        <select
-                          value={namingModels.some((m) => m.id === settings.naming.model) ? settings.naming.model : '__custom__'}
-                          disabled={!settings.naming.enabled}
-                          onChange={(e) => {
-                            if (e.target.value !== '__custom__') {
-                              setSettings({
-                                ...settings,
-                                naming: { ...settings.naming, model: e.target.value },
-                              })
-                            }
-                          }}
-                        >
-                          {namingModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.label} ({m.id})
-                            </option>
-                          ))}
-                          {!namingModels.some((m) => m.id === settings.naming.model) && (
-                            <option value="__custom__">Custom ({settings.naming.model})</option>
-                          )}
-                        </select>
-                        <input
-                          type="text"
-                          disabled={!settings.naming.enabled}
-                          placeholder="Model ID or alias"
-                          value={settings.naming.model}
-                          onChange={(e) =>
-                            setSettings({
-                              ...settings,
-                              naming: { ...settings.naming, model: e.target.value },
-                            })
-                          }
-                        />
+                    <div className="settings-preview-box">
+                      <span className="settings-preview-lbl">Naming preview</span>
+                      <div className="settings-preview-right">
+                        <code>{namingPreview}</code>
+                        {isFastNamingDefault ? (
+                          <span className="amp-fast-badge">Fast default</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="settings-link-btn"
+                            disabled={!settings.naming.enabled}
+                            onClick={resetNamingToFastDefault}
+                          >
+                            Use fast default
+                          </button>
+                        )}
                       </div>
                     </div>
 

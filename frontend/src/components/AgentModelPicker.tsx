@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AGENTS,
+  DEFAULT_EFFORT,
   EFFORT_LABELS,
   getAgentDef,
   getEffortLevels,
@@ -44,7 +45,11 @@ export type AgentModelPickerProps = {
   hiddenModels: LemonSettings['hiddenModels']
   enabledProviders?: LemonSettings['enabledProviders']
   allowAgentSwitch?: boolean
+  ignoreHiddenModels?: boolean
+  highlightFast?: boolean
+  defaultEffort?: EffortSelection
   direction?: 'auto' | 'up' | 'down'
+  align?: 'auto' | 'left' | 'right'
   disabled?: boolean
   onSelectAgent?: (agent: AgentId) => void
   onSelectModel: (modelId: string) => void
@@ -60,7 +65,11 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   hiddenModels,
   enabledProviders,
   allowAgentSwitch = false,
+  ignoreHiddenModels = false,
+  highlightFast = false,
+  defaultEffort = DEFAULT_EFFORT,
   direction = 'auto',
+  align = 'auto',
   disabled = false,
   onSelectAgent,
   onSelectModel,
@@ -70,6 +79,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
 }: AgentModelPickerProps) {
   const [open, setOpen] = useState(false)
   const [autoUp, setAutoUp] = useState(false)
+  const [autoRight, setAutoRight] = useState(false)
   const anchorRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
 
@@ -80,8 +90,8 @@ export const AgentModelPicker = memo(function AgentModelPicker({
     return filtered.length > 0 ? filtered : AGENTS
   }, [enabledProviders, agent])
   const visibleModels = useMemo(
-    () => getVisibleModels(agentDef, { hiddenModels }),
-    [agentDef, hiddenModels],
+    () => (ignoreHiddenModels ? agentDef.models : getVisibleModels(agentDef, { hiddenModels })),
+    [agentDef, hiddenModels, ignoreHiddenModels],
   )
   const activeModel = useMemo(
     () => visibleModels.find((m) => m.id === modelId) ?? visibleModels[0],
@@ -92,7 +102,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
     () => getEffortLevels(agentDef, activeModel),
     [agentDef, activeModel],
   )
-  const activeEffort = resolveEffort(agentDef, activeModel, effort)
+  const activeEffort = resolveEffort(agentDef, activeModel, effort, defaultEffort)
 
   const modelGroups = useMemo(() => {
     if (agent === 'agy') {
@@ -101,13 +111,15 @@ export const AgentModelPicker = memo(function AgentModelPicker({
     return visibleModels.length > 0 ? [{ title: `${agentDef.label} models`, items: visibleModels }] : []
   }, [agent, agentDef.label, visibleModels])
 
+  const isOpen = open && !disabled
+
   const setOpenState = (next: boolean) => {
     setOpen(next)
     onOpenChange?.(next)
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!isOpen) return
     const onDown = (e: MouseEvent) => {
       if (anchorRef.current && !anchorRef.current.contains(e.target as Node)) {
         setOpen(false)
@@ -128,16 +140,20 @@ export const AgentModelPicker = memo(function AgentModelPicker({
       window.removeEventListener('mousedown', onDown)
       window.removeEventListener('keydown', onKey, true)
     }
-  }, [open, onOpenChange])
+  }, [isOpen, onOpenChange])
 
   function toggleOpen() {
-    if (open) {
+    if (disabled) return
+    if (isOpen) {
       setOpenState(false)
       return
     }
+    const rect = anchorRef.current?.getBoundingClientRect()
     if (direction === 'auto') {
-      const rect = anchorRef.current?.getBoundingClientRect()
       setAutoUp(Boolean(rect && window.innerHeight - rect.bottom < 360))
+    }
+    if (align === 'auto') {
+      setAutoRight(Boolean(rect && window.innerWidth - rect.left < 350 && rect.right > 340))
     }
     setOpenState(true)
   }
@@ -164,6 +180,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   }
 
   const opensUp = direction === 'up' || (direction === 'auto' && autoUp)
+  const alignsRight = align === 'right' || (align === 'auto' && autoRight)
 
   const effortBadge =
     effortLevels.length > 0
@@ -182,11 +199,11 @@ export const AgentModelPicker = memo(function AgentModelPicker({
       <button
         ref={triggerRef}
         type="button"
-        className={`amp-trigger ${open ? 'open' : ''} ${allowAgentSwitch ? 'with-agent' : 'compact-chat'}`}
+        className={`amp-trigger ${isOpen ? 'open' : ''} ${allowAgentSwitch ? 'with-agent' : 'compact-chat'}`}
         onClick={toggleOpen}
         disabled={disabled}
         aria-haspopup="dialog"
-        aria-expanded={open}
+        aria-expanded={isOpen}
         title={triggerTitle}
       >
         <span className="agent-dot" style={{ background: agentDef.color }} />
@@ -207,9 +224,9 @@ export const AgentModelPicker = memo(function AgentModelPicker({
         <ChevronIcon up={opensUp} />
       </button>
 
-      {open && (
+      {isOpen && (
         <div
-          className={`amp-popover ${opensUp ? 'amp-up' : 'amp-down'}`}
+          className={`amp-popover ${opensUp ? 'amp-up' : 'amp-down'} ${alignsRight ? 'amp-right' : ''}`}
           role="dialog"
           aria-label={allowAgentSwitch ? 'Select provider, model and effort' : 'Select model and effort'}
         >
@@ -257,6 +274,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
                       >
                         <span className="amp-model-opt-main">
                           <span className="amp-model-opt-name">{m.label}</span>
+                          {highlightFast && m.fast && <span className="amp-fast-badge">Fast</span>}
                         </span>
                         {selected && <span className="amp-check">✓</span>}
                       </button>
