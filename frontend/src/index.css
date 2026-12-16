@@ -69,7 +69,6 @@
   --user-bubble-bg: #1d2129;
   --user-bubble-border: #2b3240;
   --user-bubble-text: #f2f5fa;
-  --user-bubble-meta: #8b96aa;
   --diff-add-text: #56d364;
   --diff-del-text: #f85149;
   --diff-hunk-text: #79c0ff;
@@ -153,7 +152,6 @@
   --user-bubble-bg: #eef4ff;
   --user-bubble-border: #c9ddff;
   --user-bubble-text: #15233c;
-  --user-bubble-meta: #526a8f;
   --diff-add-text: #1a7f37;
   --diff-del-text: #cf222e;
   --diff-hunk-text: #0969da;
@@ -3105,7 +3103,7 @@ pre.code.wrap {
   align-items: center;
   justify-content: center;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--border-input);
   background: var(--raised);
   color: var(--text-secondary);
@@ -3114,14 +3112,13 @@ pre.code.wrap {
 }
 
 .pmp-trigger.pmp-sm {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
 }
 
 .pmp-trigger.pmp-md {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
   background: var(--bg-subtle);
   border-color: var(--border);
 }
@@ -3142,16 +3139,7 @@ pre.code.wrap {
 }
 
 .pmp-trigger.mode-unrestricted {
-  background: var(--danger-soft);
-  border-color: var(--danger-border);
-  color: var(--danger-text);
-}
-
-.pmp-trigger.mode-unrestricted:hover:not(:disabled),
-.pmp-trigger.mode-unrestricted.open {
-  background: color-mix(in srgb, var(--failed) 18%, transparent);
-  border-color: var(--failed);
-  color: var(--danger-text);
+  color: var(--working);
 }
 
 .pmp-popover {
@@ -3683,9 +3671,9 @@ pre.code.wrap {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: 30px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--raised);
   border: 1px solid var(--border-input);
   color: var(--text);
@@ -3697,15 +3685,8 @@ pre.code.wrap {
 }
 
 .amp-trigger.compact-chat {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
   background: var(--bg-subtle);
   border-color: var(--border);
-}
-
-.amp-trigger.compact-chat .amp-effort-badge {
-  border-radius: 5px;
 }
 
 .amp-trigger:hover:not(:disabled),
@@ -3741,7 +3722,7 @@ pre.code.wrap {
   font-size: 10.5px;
   font-weight: 600;
   padding: 2px 6px;
-  border-radius: 999px;
+  border-radius: 5px;
   background: var(--info-soft);
   border: 1px solid var(--info-border);
   color: var(--info);
@@ -4947,8 +4928,16 @@ pre.code.wrap {
   justify-content: flex-end;
 }
 
-.chat-user-bubble {
+.chat-user-col {
   max-width: min(85%, 640px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.chat-user-bubble {
+  max-width: 100%;
   background: var(--user-bubble-bg);
   border: 1px solid var(--user-bubble-border);
   border-radius: 14px 14px 4px 14px;
@@ -4965,13 +4954,34 @@ pre.code.wrap {
   color: var(--user-bubble-text);
 }
 
-.chat-user-meta {
+.chat-user-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--user-bubble-meta);
+  gap: 4px;
+}
+
+.chat-copy-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.chat-copy-btn:hover:not(:disabled) {
+  background: var(--subtle-fill-hover);
+  color: var(--text-strong);
+}
+
+.chat-copy-btn.copied {
+  color: var(--idle);
 }
 
 .chat-assistant-col {
@@ -6169,7 +6179,7 @@ pre.code.wrap {
     padding: 6px 10px 8px;
   }
 
-  .chat-user-bubble {
+  .chat-user-col {
     max-width: 92%;
   }
 
