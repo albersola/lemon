@@ -337,9 +337,16 @@ export class ApiError extends Error {
   }
 }
 
-let onUnauthorized: () => void = () => {}
-export function setUnauthorizedHandler(fn: () => void) {
-  onUnauthorized = fn
+export type AuthProblem = 'login' | 'unconfigured'
+
+let onAuthProblem: (problem: AuthProblem) => void = () => {}
+export function setAuthProblemHandler(fn: (problem: AuthProblem) => void) {
+  onAuthProblem = fn
+}
+
+/** The server answers 503 + `x-lemon-auth: not-configured` while LEMON_TOKEN is unset. */
+export function isAuthNotConfigured(res: Response): boolean {
+  return res.status === 503 && res.headers.get('x-lemon-auth') === 'not-configured'
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -349,7 +356,8 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) {
-    if (res.status === 401 && url !== '/api/login') onUnauthorized()
+    if (isAuthNotConfigured(res)) onAuthProblem('unconfigured')
+    else if (res.status === 401 && url !== '/api/login') onAuthProblem('login')
     throw new ApiError(res.status, (await res.text()) || res.statusText)
   }
   if (res.status === 204) return undefined as T

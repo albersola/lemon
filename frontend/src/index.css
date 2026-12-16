@@ -828,6 +828,37 @@ button.danger:hover:not(:disabled) {
   font-size: 22px;
 }
 
+.auth-setup {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.auth-setup-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.auth-setup-text {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.auth-setup-text.dim {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.auth-setup-code {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+}
+
 .session-view {
   flex: 1;
   min-width: 0;

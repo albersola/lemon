@@ -12,6 +12,19 @@ use crate::state::AppState;
 const COOKIE: &str = "lemon_auth";
 const PUBLIC: &[&str] = &["/api/login", "/api/logout", "/api/health"];
 
+/// Marker header so the frontend can tell "auth not configured" apart from other 503s.
+const NOT_CONFIGURED_HEADER: &str = "x-lemon-auth";
+const NOT_CONFIGURED_MSG: &str = "LEMON_TOKEN is not set: Lemon's API is locked until an access token is configured";
+
+fn not_configured() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(NOT_CONFIGURED_HEADER, "not-configured")],
+        NOT_CONFIGURED_MSG,
+    )
+        .into_response()
+}
+
 fn cookie_value(token: &str) -> String {
     token.bytes().map(|b| format!("{b:02x}")).collect()
 }
@@ -39,12 +52,16 @@ fn authorized(headers: &HeaderMap, token: &str) -> bool {
 }
 
 pub async fn middleware(State(st): State<AppState>, req: Request, next: Next) -> Response {
-    let Some(token) = st.config.token.as_deref() else {
-        return next.run(req).await;
-    };
     let path = req.uri().path();
     let protected = (path.starts_with("/api/") || path.starts_with("/ws/")) && !PUBLIC.contains(&path);
-    if !protected || authorized(req.headers(), token) {
+    if !protected {
+        return next.run(req).await;
+    }
+    // Fail closed: without a token the API stays locked (the SPA still loads and explains how to fix it).
+    let Some(token) = st.config.token.as_deref() else {
+        return not_configured();
+    };
+    if authorized(req.headers(), token) {
         return next.run(req).await;
     }
     (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
@@ -57,7 +74,7 @@ pub struct LoginReq {
 
 pub async fn login(State(st): State<AppState>, Json(req): Json<LoginReq>) -> Response {
     let Some(token) = st.config.token.as_deref() else {
-        return StatusCode::NO_CONTENT.into_response();
+        return not_configured();
     };
     if !ct_eq(req.token.trim().as_bytes(), token.as_bytes()) {
         tracing::warn!("failed login attempt");

@@ -51,11 +51,13 @@ curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.s
 
 The installer creates `~/.lemon/.env`. Edit it and run `systemctl --user restart lemon` to apply changes.
 
+Running from source (`make run` / `cargo run`)? Create a `.env` in the repo root with at least `LEMON_TOKEN=$(openssl rand -hex 32)`; without a token the API stays locked.
+
 | Variable | Default | Description |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Bind address |
 | `PORT` | `3456` | Listen port |
-| `LEMON_TOKEN` | Generated on install | Auth token for the web UI (leave empty to disable auth) |
+| `LEMON_TOKEN` | Generated on install | Auth token for the web UI and API. **Required:** if unset, the API stays locked and the UI shows setup instructions |
 | `LEMON_ROOTS` | `~/dev` | Colon-separated directories where Lemon looks for projects |
 | `LEMON_WORKTREES` | `~/.lemon/worktrees` | Directory for session Git worktrees |
 | `LEMON_DB` | `~/.lemon/lemon.db` | SQLite database path |

@@ -57,13 +57,10 @@ async fn serve() -> anyhow::Result<()> {
         "lemon listening on http://{addr}"
     );
     if config.token.is_none() {
-        if addr.ip().is_loopback() {
-            tracing::warn!("LEMON_TOKEN is not set: no auth, anyone with access to this machine can run commands");
-        } else {
-            tracing::warn!(
-                "LEMON_TOKEN is not set and bound to a non-loopback address: anyone who can reach {addr} can run commands"
-            );
-        }
+        tracing::error!(
+            "LEMON_TOKEN is not set: the API is locked and the web UI will show setup instructions. \
+             Add `LEMON_TOKEN=$(openssl rand -hex 32)` to ~/.lemon/.env (or ./.env in development) and restart"
+        );
     }
 
     let state = state::AppState::new(config, db);

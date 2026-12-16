@@ -40,3 +40,42 @@ export function Login({ onLogin }: { onLogin: () => void }) {
     </div>
   )
 }
+
+const SETUP_SNIPPET = 'echo "LEMON_TOKEN=$(openssl rand -hex 32)" >> ~/.lemon/.env\nsystemctl --user restart lemon'
+
+/** Shown while the server runs without LEMON_TOKEN: the API is locked until one is configured. */
+export function AuthSetup({ onRecheck }: { onRecheck: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [stillLocked, setStillLocked] = useState(false)
+
+  async function recheck() {
+    setBusy(true)
+    setStillLocked(false)
+    await onRecheck()
+    // If the token is now set we've been unmounted (login screen); otherwise say so.
+    setBusy(false)
+    setStillLocked(true)
+  }
+
+  return (
+    <div className="login">
+      <div className="login-box auth-setup">
+        <h1>lemon</h1>
+        <p className="auth-setup-title">Access token not configured</p>
+        <p className="auth-setup-text">
+          Lemon can run commands on this machine, so its API stays locked until <code>LEMON_TOKEN</code> is
+          set. Generate one and restart the server:
+        </p>
+        <pre className="auth-setup-code">{SETUP_SNIPPET}</pre>
+        <p className="auth-setup-text dim">
+          Running from source? Put <code>LEMON_TOKEN=…</code> in a <code>.env</code> at the repo root and restart{' '}
+          <code>cargo run</code>.
+        </p>
+        <button className="primary" type="button" onClick={recheck} disabled={busy}>
+          {busy ? 'Checking…' : 'Check again'}
+        </button>
+        {stillLocked && <p className="error">Still not configured. Did the server restart?</p>}
+      </div>
+    </div>
+  )
+}

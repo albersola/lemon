@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, setUnauthorizedHandler, type SessionInfo } from './lib/api'
-import { Login } from './components/Login'
+import { api, setAuthProblemHandler, type SessionInfo } from './lib/api'
+import { AuthSetup, Login } from './components/Login'
 import { NewSessionComposer } from './sessions/NewSessionComposer'
 import { NewSessionDialog } from './sessions/NewSessionDialog'
 import { DeleteDialog } from './sessions/DeleteDialog'
@@ -13,7 +13,7 @@ import { prefetchProjects } from './hooks/useProjects'
 import { prefetchProviders } from './hooks/useProviders'
 import { hydrateSettingsFromServer, loadSettings } from './lib/settings'
 
-type Auth = 'checking' | 'login' | 'ready'
+type Auth = 'checking' | 'login' | 'unconfigured' | 'ready'
 
 type Route =
   | { page: 'new' }
@@ -47,15 +47,24 @@ function routePath(r: Route): string {
 export default function App() {
   const [auth, setAuth] = useState<Auth>('checking')
 
+  // 401 and "token not configured" are routed through the auth problem handler
+  // before the request rejects; any other failure falls through to the workspace.
+  const checkAuth = useCallback(
+    () =>
+      api
+        .me()
+        .then(() => setAuth('ready'))
+        .catch(() => setAuth((cur) => (cur === 'checking' ? 'ready' : cur))),
+    [],
+  )
+
   useEffect(() => {
-    setUnauthorizedHandler(() => setAuth('login'))
-    api
-      .me()
-      .then(() => setAuth('ready'))
-      .catch((e) => setAuth(e.status === 401 ? 'login' : 'ready'))
-  }, [])
+    setAuthProblemHandler(setAuth)
+    void checkAuth()
+  }, [checkAuth])
 
   if (auth === 'checking') return null
+  if (auth === 'unconfigured') return <AuthSetup onRecheck={checkAuth} />
   if (auth === 'login') return <Login onLogin={() => setAuth('ready')} />
   return <Workspace onAuthLost={() => setAuth('login')} />
 }

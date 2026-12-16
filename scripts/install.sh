@@ -94,10 +94,30 @@ download_release() {
   DOWNLOADED_BIN="$tmp_dir/lemon"
 }
 
+gen_token() {
+  openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'
+}
+
+# Lemon locks its API when LEMON_TOKEN is unset, so make sure an existing .env has one
+# (older installs, or a token blanked by hand to "disable auth").
+ensure_token() {
+  [[ -f $ENV_FILE ]] || return 0
+  if grep -Eq '^[[:space:]]*LEMON_TOKEN=[^[:space:]]+' "$ENV_FILE"; then
+    return 0
+  fi
+  local token tmp
+  token="$(gen_token)"
+  tmp="$(mktemp "$ENV_FILE.XXXXXX")"
+  { grep -Ev '^[[:space:]]*LEMON_TOKEN=' "$ENV_FILE" || true; printf '\nLEMON_TOKEN=%s\n' "$token"; } >"$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$ENV_FILE"
+  say "LEMON_TOKEN was missing in $ENV_FILE: generated a new one"
+}
+
 write_env() {
-  [[ -f $ENV_FILE ]] && return 0
+  [[ -f $ENV_FILE ]] && { ensure_token; return 0; }
   local token
-  token="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  token="$(gen_token)"
   umask 077
   cat >"$ENV_FILE" <<EOF
 
