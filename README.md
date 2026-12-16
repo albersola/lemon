@@ -30,7 +30,7 @@ Open `http://<host>:<port>` in your browser (configured via `HOST` and `PORT` in
 <details>
 <summary>Build from source, rollback, or uninstall</summary>
 
-To build from source, you’ll need Git, Make, a C compiler, stable Rust with Cargo, and Node.js 22.12+ with npm:
+To build from source, you’ll need Git, Make, a C compiler, stable Rust with Cargo, and Node.js 22.12+ with pnpm:
 
 ```sh
 git clone https://github.com/albersola/lemon.git
