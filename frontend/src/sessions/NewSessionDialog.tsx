@@ -30,10 +30,7 @@ export function NewSessionDialog({
     >
       <div className="modal composer-modal" role="dialog" aria-modal="true" aria-label="New session">
         <div className="composer-modal-head">
-          <div className="composer-modal-title">
-            <span className="composer-modal-dot" />
-            <h2>New session</h2>
-          </div>
+          <h2>New session</h2>
           <button
             type="button"
             className="ghost-btn modal-close"
@@ -49,7 +46,6 @@ export function NewSessionDialog({
           variant="modal"
           from={from}
           onCreated={onCreated}
-          onCancel={onClose}
           onBusyChange={setBusy}
         />
       </div>

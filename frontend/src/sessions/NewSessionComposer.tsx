@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { api, type SessionInfo } from '../lib/api'
+import { api, type SessionInfo, type SlashCommand } from '../lib/api'
 import {
   getAgentDef,
   getVisibleModels,
@@ -12,9 +12,10 @@ import {
   type EffortSelection,
 } from '../lib/settings'
 import { markProjectUsed, useProjects } from '../hooks/useProjects'
+import { SlashCommandMenu } from '../components/SlashCommandMenu'
+import { useSlashMenu } from '../hooks/useSlashMenu'
 import { ComposerBar } from './ComposerBar'
 import type { SelectedProject } from './ProjectPicker'
-import { SessionMetaEditor } from './SessionMetaEditor'
 
 function startingProject(s: SessionInfo | undefined): SelectedProject | undefined {
   if (!s) return undefined
@@ -34,13 +35,11 @@ export function NewSessionComposer({
   variant,
   from,
   onCreated,
-  onCancel,
   onBusyChange,
 }: {
   variant: 'page' | 'modal'
   from?: SessionInfo
   onCreated: (s: SessionInfo) => void
-  onCancel?: () => void
   onBusyChange?: (busy: boolean) => void
 }) {
   const [settings] = useSettings()
@@ -50,14 +49,12 @@ export function NewSessionComposer({
     startingProject(from),
   )
   const [prompt, setPrompt] = useState('')
+  const [commands, setCommands] = useState<SlashCommand[]>([])
   const [agent, setAgent] = useState<AgentId>(settings.defaultAgent)
   const [modelId, setModelId] = useState<string>(settings.defaultModel)
   const [effort, setEffort] = useState<EffortSelection>(settings.defaultEffort)
   const [modeOverrides, setModeOverrides] = useState<Partial<Record<AgentId, string>>>({})
   const [useWorktree, setUseWorktree] = useState<boolean>(settings.defaultWorktree)
-
-  const [manualBranch, setManualBranch] = useState('')
-  const [manualName, setManualName] = useState('')
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -115,6 +112,38 @@ export function NewSessionComposer({
 
   const canWorktree = Boolean(project) && project?.git !== false
   const effectiveWorktree = canWorktree && useWorktree
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .commands(agent, project?.path)
+      .then((res) => {
+        if (!cancelled) setCommands(res.commands)
+      })
+      .catch(() => {
+        if (!cancelled) setCommands([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [agent, project?.path])
+
+  const insertSlashText = useCallback((text: string) => {
+    setPrompt(text)
+    requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(text.length, text.length)
+    })
+  }, [])
+
+  const slashMenu = useSlashMenu({
+    draft: prompt,
+    commands,
+    disabled: busy,
+    onInsert: insertSlashText,
+  })
 
   const focusPrompt = useCallback(() => {
     requestAnimationFrame(() => textareaRef.current?.focus())
@@ -203,15 +232,7 @@ export function NewSessionComposer({
     })
   }, [canWorktree])
 
-  const handleResetMeta = useCallback(() => {
-    setManualBranch('')
-    setManualName('')
-  }, [])
-
-  const willUseCliNaming =
-    Boolean(prompt.trim()) &&
-    settings.naming.enabled &&
-    (!manualName.trim() || (effectiveWorktree && !manualBranch.trim()))
+  const willUseCliNaming = Boolean(prompt.trim()) && settings.naming.enabled
 
   const busyLabel = busy
     ? willUseCliNaming
@@ -234,9 +255,7 @@ export function NewSessionComposer({
         chat_effort: effectiveEffortVal,
         chat_mode: mode.id,
         project: project?.path,
-        worktree: effectiveWorktree && manualBranch.trim() ? manualBranch.trim() : undefined,
-        auto_worktree: effectiveWorktree && !manualBranch.trim(),
-        name: manualName.trim() || undefined,
+        auto_worktree: effectiveWorktree,
         prompt: prompt.trim() || undefined,
         naming: {
           enabled: settings.naming.enabled,
@@ -261,6 +280,7 @@ export function NewSessionComposer({
   }
 
   function onTextareaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (slashMenu.handleKeyDown(e)) return
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void doSubmit()
@@ -273,21 +293,27 @@ export function NewSessionComposer({
     <div className={`composer-shell composer-${variant}`}>
       {variant === 'page' && (
         <div className="composer-hero">
-          <span className="composer-eyebrow">lemon · new session</span>
           <h2>What do you want to work on?</h2>
-          <p className="muted">
-            Describe the task — Lemon creates an isolated worktree, auto-names the branch &amp; session, and starts your agent.
-          </p>
+          <p className="muted">Pick a project and agent to start a new session.</p>
         </div>
       )}
 
       <form className="composer-card" onSubmit={onSubmit}>
         <div className="composer-input-wrap">
+          <SlashCommandMenu
+            open={slashMenu.open}
+            items={slashMenu.matches}
+            selectedIndex={slashMenu.selectedIndex}
+            direction="down"
+            agentLabel={agentDef.label}
+            onHover={slashMenu.setSelectedIndex}
+            onSelect={(cmd) => slashMenu.selectCommand(cmd, 'click')}
+          />
           <textarea
             ref={textareaRef}
             className="composer-textarea"
-            rows={variant === 'page' ? 3 : 2}
-            placeholder='Describe a feature, bug, or refactor… e.g. "Add /settings page and URL routing"'
+            rows={variant === 'page' ? 3 : 3}
+            placeholder='Describe what you want to work on, or type / for commands…'
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={onTextareaKeyDown}
@@ -295,20 +321,7 @@ export function NewSessionComposer({
           />
         </div>
 
-        <SessionMetaEditor
-          manualName={manualName}
-          manualBranch={manualBranch}
-          effectiveWorktree={effectiveWorktree}
-          baseBranch={project?.branch ?? null}
-          disabled={busy}
-          onChangeName={setManualName}
-          onChangeBranch={setManualBranch}
-          onReset={handleResetMeta}
-          onReturnFocus={focusPrompt}
-        />
-
         <ComposerBar
-          variant={variant}
           project={project}
           projects={projects}
           roots={roots}
@@ -332,7 +345,6 @@ export function NewSessionComposer({
           onSelectEffort={handleSelectEffort}
           onSelectMode={handleSelectMode}
           onToggleWorktree={handleToggleWorktree}
-          onCancel={onCancel}
           onReturnFocus={focusPrompt}
         />
 
@@ -350,7 +362,7 @@ export function NewSessionComposer({
           </span>
           <span>·</span>
           <span>
-            <kbd>Alt</kbd>+<kbd>N</kbd> quick modal
+            <kbd>Alt</kbd>+<kbd>N</kbd> quick dialog
           </span>
         </div>
       )}

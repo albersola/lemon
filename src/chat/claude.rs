@@ -63,6 +63,13 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
         }
     }
 
+    let prompt_trimmed = req.prompt.trim_start();
+    if prompt_trimmed.starts_with('/') && req.prompt.len() <= 64 * 1024 {
+        args.push("--".into());
+        args.push(req.prompt.clone());
+        return DriverInvocation { args, stdin: None };
+    }
+
     DriverInvocation {
         args,
         stdin: Some(req.prompt.clone()),
@@ -249,33 +256,73 @@ impl ClaudeTurnParser {
         if val.get("parent_tool_use_id").is_some_and(|v| !v.is_null()) {
             return;
         }
-        let Some(blocks) = val.pointer("/message/content").and_then(Value::as_array) else {
+        let Some(content) = val.pointer("/message/content") else {
+            return;
+        };
+        if let Some(text) = content.as_str() {
+            self.emit_local_command_tags(text, out);
+            return;
+        }
+        let Some(blocks) = content.as_array() else {
             return;
         };
         for block in blocks {
-            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
-                continue;
+            match block.get("type").and_then(Value::as_str) {
+                Some("text") => {
+                    if let Some(text) = block.get("text").and_then(Value::as_str) {
+                        self.emit_local_command_tags(text, out);
+                    }
+                }
+                Some("tool_result") => {
+                    let tool_use_id = block.get("tool_use_id").and_then(Value::as_str);
+                    let (step_index, tool_name) = match tool_use_id.and_then(|id| self.tool_steps.get(id).cloned()) {
+                        Some(pair) => pair,
+                        None => (self.alloc_step(), "tool".into()),
+                    };
+                    let content_text = extract_tool_result_text(block.get("content"));
+                    let is_err = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                    let (output, error) = if is_err {
+                        (None, content_text.or_else(|| Some("Tool failed".into())))
+                    } else {
+                        (content_text, None)
+                    };
+                    out.events.push(ChatEvent::ToolResult {
+                        turn_id: self.turn_id.clone(),
+                        step_index,
+                        tool_name,
+                        output,
+                        error,
+                        duration_seconds: None,
+                    });
+                }
+                _ => {}
             }
-            let tool_use_id = block.get("tool_use_id").and_then(Value::as_str);
-            let (step_index, tool_name) = match tool_use_id.and_then(|id| self.tool_steps.get(id).cloned()) {
-                Some(pair) => pair,
-                None => (self.alloc_step(), "tool".into()),
-            };
-            let content_text = extract_tool_result_text(block.get("content"));
-            let is_err = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-            let (output, error) = if is_err {
-                (None, content_text.or_else(|| Some("Tool failed".into())))
-            } else {
-                (content_text, None)
-            };
-            out.events.push(ChatEvent::ToolResult {
-                turn_id: self.turn_id.clone(),
-                step_index,
-                tool_name,
-                output,
-                error,
-                duration_seconds: None,
-            });
+        }
+    }
+
+    fn emit_local_command_tags(&mut self, raw: &str, out: &mut ParseOutput) {
+        if let Some(inner) = extract_xml_tag(raw, "local-command-stdout") {
+            let cleaned = strip_ansi(&inner);
+            let trimmed = cleaned.trim();
+            if !trimmed.is_empty() {
+                let step = self.alloc_step();
+                self.streamed_any_text = true;
+                out.events.push(ChatEvent::TextDelta {
+                    turn_id: self.turn_id.clone(),
+                    step_index: step,
+                    text: trimmed.to_string(),
+                });
+            }
+        }
+        if let Some(inner) = extract_xml_tag(raw, "local-command-stderr") {
+            let cleaned = strip_ansi(&inner);
+            let trimmed = cleaned.trim();
+            if !trimmed.is_empty() {
+                out.events.push(ChatEvent::Error {
+                    turn_id: Some(self.turn_id.clone()),
+                    message: trimmed.to_string(),
+                });
+            }
         }
     }
 
@@ -351,18 +398,63 @@ impl TurnParser for ClaudeTurnParser {
         self.capture_session_id(&val, &mut out);
 
         match val.get("type").and_then(Value::as_str) {
-            Some("system") if val.get("subtype").and_then(Value::as_str) == Some("init") => {
-                if let Some(cid) = self.last_session_id.clone() {
-                    let model = val.get("model").and_then(Value::as_str).map(str::to_string);
-                    let permission_mode = val.get("permissionMode").and_then(Value::as_str).map(str::to_string);
-                    out.events.push(ChatEvent::Init {
+            Some("system") => match val.get("subtype").and_then(Value::as_str) {
+                Some("init") => {
+                    let mut discovered = Vec::new();
+                    for key in ["slash_commands", "skills"] {
+                        if let Some(arr) = val.get(key).and_then(Value::as_array) {
+                            for item in arr {
+                                if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                                    discovered.push(s.to_string());
+                                }
+                            }
+                        }
+                    }
+                    if !discovered.is_empty() {
+                        out.discovered_commands = Some(discovered);
+                    }
+                    if let Some(cid) = self.last_session_id.clone() {
+                        let model = val.get("model").and_then(Value::as_str).map(str::to_string);
+                        let permission_mode = val.get("permissionMode").and_then(Value::as_str).map(str::to_string);
+                        out.events.push(ChatEvent::Init {
+                            turn_id: self.turn_id.clone(),
+                            conversation_id: cid,
+                            model,
+                            permission_mode,
+                        });
+                    }
+                }
+                Some("compact_boundary") => {
+                    let pre = val.pointer("/compact_metadata/pre_tokens").and_then(Value::as_u64);
+                    let msg = match pre {
+                        Some(tokens) if tokens > 0 => format!("Context compacted (was {tokens} tokens)."),
+                        _ => "Context compacted.".into(),
+                    };
+                    let step = self.alloc_step();
+                    self.streamed_any_text = true;
+                    out.events.push(ChatEvent::TextDelta {
                         turn_id: self.turn_id.clone(),
-                        conversation_id: cid,
-                        model,
-                        permission_mode,
+                        step_index: step,
+                        text: msg,
                     });
                 }
-            }
+                Some("local_command_output") => {
+                    if let Some(raw) = val.get("content").and_then(Value::as_str) {
+                        let cleaned = strip_ansi(raw);
+                        let trimmed = cleaned.trim();
+                        if !trimmed.is_empty() {
+                            let step = self.alloc_step();
+                            self.streamed_any_text = true;
+                            out.events.push(ChatEvent::TextDelta {
+                                turn_id: self.turn_id.clone(),
+                                step_index: step,
+                                text: trimmed.to_string(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            },
             Some("stream_event") => {
                 if let Some(ev) = val.get("event") {
                     self.handle_stream_event(ev, &mut out);
@@ -384,6 +476,35 @@ impl TurnParser for ClaudeTurnParser {
     fn external_session_id(&self) -> Option<String> {
         self.last_session_id.clone()
     }
+}
+
+fn extract_xml_tag(input: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = input.find(&open)? + open.len();
+    let end = input[start..].find(&close)? + start;
+    Some(input[start..end].to_string())
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if matches!(chars.peek(), Some('[')) {
+                chars.next();
+                while let Some(&nc) = chars.peek() {
+                    chars.next();
+                    if ('@'..='~').contains(&nc) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn extract_tool_result_text(v: Option<&Value>) -> Option<String> {
@@ -458,11 +579,51 @@ mod tests {
             turn_id: "t1".into(),
             prompt: "-check this".into(),
             cwd: PathBuf::from("/tmp"),
+            home: PathBuf::from("/tmp"),
             external_session_id: ext.map(str::to_string),
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
             mode: mode.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn passes_slash_commands_positionally_instead_of_stdin() {
+        let mut r = req(Some("sonnet"), None, Some("auto"), Some("sess-1"));
+        r.prompt = "/compact focus on auth".into();
+        let inv = ClaudeDriver.build_invocation(&r);
+        assert_eq!(inv.stdin, None);
+        assert_eq!(inv.args.last().map(String::as_str), Some("/compact focus on auth"));
+        assert_eq!(inv.args[inv.args.len() - 2], "--");
+    }
+
+    #[test]
+    fn captures_init_slash_commands_and_local_command_output() {
+        let r = req(Some("sonnet"), None, Some("auto"), None);
+        let mut p = ClaudeDriver.new_parser(&r);
+        let init_out = p.parse_line(
+            r#"{"type":"system","subtype":"init","session_id":"c-9","slash_commands":["compact","review","my-plugin:ship"]}"#,
+        );
+        assert_eq!(
+            init_out.discovered_commands,
+            Some(vec!["compact".into(), "review".into(), "my-plugin:ship".into()])
+        );
+
+        let compact_out = p.parse_line(
+            r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":42000}}"#,
+        );
+        assert!(matches!(
+            compact_out.events.first(),
+            Some(ChatEvent::TextDelta { text, .. }) if text.contains("42000")
+        ));
+
+        let local_out = p.parse_line(
+            r#"{"type":"user","message":{"content":"<local-command-stdout>\u001b[32mCompacted!\u001b[0m</local-command-stdout>"}}"#,
+        );
+        assert!(matches!(
+            local_out.events.first(),
+            Some(ChatEvent::TextDelta { text, .. }) if text == "Compacted!"
+        ));
     }
 
     #[test]

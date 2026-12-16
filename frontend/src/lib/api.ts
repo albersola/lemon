@@ -285,6 +285,21 @@ export type Change = {
 export type DiffBase = 'head' | 'fork'
 export type FileDiff = { path: string; diff: string | null; binary: boolean; too_large: boolean }
 
+export type CommandSource = 'builtin' | 'session' | 'project' | 'user' | 'skill'
+
+export type SlashCommand = {
+  name: string
+  description: string
+  argument_hint?: string | null
+  source: CommandSource
+  takes_args: boolean
+}
+
+export type CommandsResponse = {
+  agent: AgentKind
+  commands: SlashCommand[]
+}
+
 export type Health = { version: string; running: number }
 
 export class ApiError extends Error {
@@ -327,6 +342,12 @@ export const api = {
       settings,
     }),
   projects: () => request<ProjectsResponse>('GET', '/api/projects'),
+  commands: (agent: AgentKind, cwd?: string | null) =>
+    request<CommandsResponse>(
+      'GET',
+      `/api/commands?agent=${encodeURIComponent(agent)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ''}`,
+    ),
+  sessionCommands: (id: string) => request<CommandsResponse>('GET', `/api/sessions/${id}/commands`),
   createProject: (req: { name: string; root?: string; git_init?: boolean }) =>
     request<Project>('POST', '/api/projects', req),
   createSession: (req: {

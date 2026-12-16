@@ -22,6 +22,7 @@ pub struct DriverInvocation {
 pub struct ParseOutput {
     pub events: Vec<ChatEvent>,
     pub external_session_id: Option<String>,
+    pub discovered_commands: Option<Vec<String>>,
 }
 
 pub trait TurnParser: Send {
@@ -206,6 +207,9 @@ pub async fn run_turn(
                 let parsed = parser.parse_line(&line);
                 if let Some(cid) = parsed.external_session_id {
                     chat.set_external_session_id(cid);
+                }
+                if let Some(cmds) = parsed.discovered_commands {
+                    chat.set_discovered_commands(cmds);
                 }
                 for event in parsed.events {
                     chat.emit(event).await;

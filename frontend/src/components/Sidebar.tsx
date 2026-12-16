@@ -117,19 +117,15 @@ export function Sidebar(p: Props) {
                     {alert && <span className={`badge ${alert}`} title={alert} />}
                   </div>
                 )}
-                <div className="session-meta-row" title={[agentDef.label, s.project, s.branch, s.cwd].filter(Boolean).join(' · ')}>
+                <div className="session-meta-row" title={[agentDef.label, s.project, s.cwd].filter(Boolean).join(' · ')}>
                   <span className="session-meta-path">
-                    {s.project && <span className="session-proj">{s.project}</span>}
-                    {s.project && s.branch && <span className="session-meta-sep">·</span>}
-                    {s.branch && <span className="session-branch">{s.branch}</span>}
-                    {!s.project && !s.branch && <span className="session-branch">{s.cwd}</span>}
+                    <span className="session-proj">{s.project || s.cwd}</span>
                   </span>
                   <span className="session-tags">
                     <span className="tag tag-agent" title={agentDef.label}>
                       <span className="agent-dot" style={{ background: agentDef.color }} />
                       {agentDef.id}
                     </span>
-                    {s.worktree && <span className="tag">wt</span>}
                   </span>
                 </div>
               </div>

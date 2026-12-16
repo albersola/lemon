@@ -443,11 +443,23 @@ pub(crate) fn maybe_auto_name_chat(st: AppState, s: Arc<Session>, prompt: String
     if prompt.is_empty() {
         return;
     }
+    let naming_prompt = if let Some((cmd, args)) = crate::chat::commands::parse_slash_command(&prompt) {
+        if args.is_empty() && matches!(cmd.to_ascii_lowercase().as_str(), "clear" | "new" | "compact") {
+            return;
+        }
+        if args.is_empty() {
+            cmd.to_string()
+        } else {
+            args.to_string()
+        }
+    } else {
+        prompt
+    };
     let current = s.name();
     if !is_placeholder_chat_name(&s, &current) {
         return;
     }
-    let (fallback_title, _) = derive_names_heuristic(&prompt);
+    let (fallback_title, _) = derive_names_heuristic(&naming_prompt);
     s.rename(fallback_title.clone());
 
     tokio::spawn(async move {
@@ -461,7 +473,7 @@ pub(crate) fn maybe_auto_name_chat(st: AppState, s: Arc<Session>, prompt: String
         if !naming.enabled {
             return;
         }
-        if let Some((Some(title), _)) = cli_derive_names(&prompt, &naming).await {
+        if let Some((Some(title), _)) = cli_derive_names(&naming_prompt, &naming).await {
             if s.name() == fallback_title && title != fallback_title {
                 s.rename(title);
             }

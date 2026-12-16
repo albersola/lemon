@@ -1,6 +1,7 @@
 pub mod agy;
 pub mod claude;
 pub mod codex;
+pub mod commands;
 pub mod driver;
 
 use std::{
@@ -194,6 +195,7 @@ pub struct TurnRequest {
     pub turn_id: String,
     pub prompt: String,
     pub cwd: PathBuf,
+    pub home: PathBuf,
     pub external_session_id: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -206,6 +208,7 @@ struct ChatInner {
     busy: bool,
     cancel: Option<CancellationToken>,
     external_session_id: Option<String>,
+    discovered_commands: Vec<String>,
     model: Option<String>,
     effort: Option<String>,
     mode: Option<String>,
@@ -236,6 +239,7 @@ impl ChatRuntime {
                 busy: false,
                 cancel: None,
                 external_session_id,
+                discovered_commands: Vec::new(),
                 model,
                 effort,
                 mode,
@@ -305,6 +309,35 @@ impl ChatRuntime {
             }
             let _ = self.tx.send(ChatWsOut::Status { busy, config: cfg });
         }
+    }
+
+    pub fn clear_external_session_id(&self) {
+        let (changed, busy, cfg) = {
+            let mut g = self.inner.lock().unwrap();
+            let changed = g.external_session_id.take().is_some();
+            let cfg = ChatConfig {
+                model: g.model.clone(),
+                effort: g.effort.clone(),
+                mode: g.mode.clone(),
+                external_session_id: None,
+            };
+            (changed, g.busy, cfg)
+        };
+        if changed {
+            if let Some(db) = &self.db {
+                db.set_external_session_id(self.session_id, None);
+            }
+            let _ = self.tx.send(ChatWsOut::Status { busy, config: cfg });
+        }
+    }
+
+    pub fn discovered_commands(&self) -> Vec<String> {
+        self.inner.lock().unwrap().discovered_commands.clone()
+    }
+
+    pub fn set_discovered_commands(&self, commands: Vec<String>) {
+        let mut g = self.inner.lock().unwrap();
+        g.discovered_commands = commands;
     }
 
     pub async fn ensure_loaded(&self) {

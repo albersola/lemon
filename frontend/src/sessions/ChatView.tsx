@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
+  api,
   wsUrl,
   type ChatConfig,
   type ChatWsOut,
   type DeniedAction,
   type SessionInfo,
+  type SlashCommand,
   type StoredChatEvent,
   type TurnUsage,
 } from '../lib/api'
@@ -21,6 +23,8 @@ import {
 import { formatTokens } from '../lib/usageFormat'
 import { AgentModelPicker } from '../components/AgentModelPicker'
 import { Markdown } from '../components/Markdown'
+import { SlashCommandMenu } from '../components/SlashCommandMenu'
+import { useSlashMenu } from '../hooks/useSlashMenu'
 
 type Props = {
   session: SessionInfo
@@ -319,6 +323,7 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
   )
 
   const [draft, setDraft] = useState('')
+  const [commands, setCommands] = useState<SlashCommand[]>([])
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [pinnedBottom, setPinnedBottom] = useState(true)
 
@@ -428,6 +433,23 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
   }, [active])
 
   const { turns, orphanErrors } = useMemo(() => buildTurns(events), [events])
+  const initCount = useMemo(
+    () => events.reduce((acc, item) => acc + (item.event.type === 'init' ? 1 : 0), 0),
+    [events],
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .sessionCommands(session.id)
+      .then((res) => {
+        if (!cancelled) setCommands(res.commands)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [session.id, initCount])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -511,11 +533,30 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
     }
   }
 
+  const readOnly = Boolean(session.archived_at)
+
+  const insertSlashText = useCallback((text: string) => {
+    setDraft(text)
+    requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(text.length, text.length)
+    })
+  }, [])
+
+  const slashMenu = useSlashMenu({
+    draft,
+    commands,
+    disabled: !connected || readOnly,
+    onInsert: insertSlashText,
+    onExecute: !busy ? (cmd) => sendPrompt(cmd) : undefined,
+  })
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (slashMenu.handleKeyDown(e)) return
     handleScrollableDraftKey(e, busy, () => sendPrompt(draft))
   }
-
-  const readOnly = Boolean(session.archived_at)
 
   return (
     <div className="chat-view">
@@ -566,7 +607,7 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
                   {turn.userText && (
                     <div className="chat-user-row">
                       <div className="chat-user-bubble">
-                        <div className="chat-user-text">{turn.userText}</div>
+                        <div className="chat-user-text">{renderUserText(turn.userText)}</div>
                         <div className="chat-user-meta">
                           <span>{formatModelLabel(turn.requestedModel, visibleModels)}</span>
                           {turn.requestedEffort && turn.requestedEffort !== 'default' && (
@@ -690,6 +731,15 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
       {!readOnly && (
         <div className="chat-composer-dock">
           <form className="chat-composer" onSubmit={handleSubmit}>
+            <SlashCommandMenu
+              open={slashMenu.open}
+              items={slashMenu.matches}
+              selectedIndex={slashMenu.selectedIndex}
+              direction="up"
+              agentLabel={agentDef.label}
+              onHover={slashMenu.setSelectedIndex}
+              onSelect={(cmd) => slashMenu.selectCommand(cmd, 'click')}
+            />
             <textarea
               ref={textareaRef}
               className="chat-input"
@@ -699,7 +749,7 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
                   ? `Connecting to ${agentDef.label}…`
                   : busy
                     ? `Type your next message while ${agentDef.label} works…`
-                    : `Ask ${agentDef.label} to inspect, edit, or run commands…`
+                    : `Ask ${agentDef.label} to inspect, edit, or type / for commands…`
               }
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -786,6 +836,17 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
         </div>
       )}
     </div>
+  )
+}
+
+function renderUserText(text: string) {
+  const m = /^(\/[a-zA-Z0-9_:.-]+)([\s\S]*)$/.exec(text)
+  if (!m) return text
+  return (
+    <>
+      <span className="chat-user-slash">{m[1]}</span>
+      {m[2]}
+    </>
   )
 }
 

@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod auth;
 mod changes;
+mod commands;
 mod files;
 mod projects;
 mod sessions;
@@ -65,12 +66,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/usage", get(usage::global))
         .route("/api/stats", get(usage::stats))
         .route("/api/settings", get(settings::get).put(settings::put))
+        .route("/api/commands", get(commands::list))
         .route("/api/projects", get(projects::list).post(projects::create))
         .route("/api/sessions", get(sessions::list).post(sessions::create))
         .route("/api/sessions/{id}", patch(sessions::rename).delete(sessions::remove))
         .route("/api/sessions/{id}/archive", post(sessions::archive))
         .route("/api/sessions/{id}/unarchive", post(sessions::unarchive))
         .route("/api/sessions/{id}/relaunch", post(sessions::relaunch))
+        .route("/api/sessions/{id}/commands", get(commands::session_commands))
         .route("/api/sessions/{id}/tree", get(files::tree))
         .route("/api/sessions/{id}/file", get(files::file))
         .route("/api/sessions/{id}/raw", get(files::raw))

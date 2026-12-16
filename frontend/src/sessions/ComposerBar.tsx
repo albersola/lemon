@@ -10,7 +10,6 @@ import { AgentModelPicker } from '../components/AgentModelPicker'
 import { ProjectPicker, type SelectedProject } from './ProjectPicker'
 
 type Props = {
-  variant: 'page' | 'modal'
   project: SelectedProject | null
   projects: Project[] | null
   roots: string[]
@@ -34,12 +33,10 @@ type Props = {
   onSelectEffort: (effort: string) => void
   onSelectMode: (modeId: string) => void
   onToggleWorktree: () => void
-  onCancel?: () => void
   onReturnFocus?: () => void
 }
 
 export const ComposerBar = memo(function ComposerBar({
-  variant,
   project,
   projects,
   roots,
@@ -63,7 +60,6 @@ export const ComposerBar = memo(function ComposerBar({
   onSelectEffort,
   onSelectMode,
   onToggleWorktree,
-  onCancel,
   onReturnFocus,
 }: Props) {
   const isUnrestricted = modeId === 'unrestricted'
@@ -139,11 +135,6 @@ export const ComposerBar = memo(function ComposerBar({
       </div>
 
       <div className="composer-submit-group">
-        {variant === 'modal' && onCancel && (
-          <button type="button" className="ghost-btn" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
-        )}
         <button
           type="submit"
           className="primary composer-send"

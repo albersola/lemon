@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     AgentKind, ChatEvent, TurnRequest, TurnUsage,
+    commands::{CodexReviewTarget, CodexSlashAction, resolve_codex_slash},
     driver::{AgentDriver, DriverInvocation, ParseOutput, TurnParser},
 };
 
@@ -15,6 +16,16 @@ pub struct CodexDriver;
 const SUPPORTED_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 
 pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
+    let slash_action = resolve_codex_slash(&req.prompt, &req.cwd, &req.home);
+    if let Some(CodexSlashAction::Review(target)) = slash_action {
+        return build_review_invocation(req, target);
+    }
+
+    let effective_prompt = match slash_action {
+        Some(CodexSlashAction::ExpandedPrompt(expanded)) => expanded,
+        _ => req.prompt.clone(),
+    };
+
     let resume_id = req
         .external_session_id
         .as_deref()
@@ -28,6 +39,53 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
     args.push("--json".into());
     args.push("--skip-git-repo-check".into());
 
+    push_common_codex_flags(&mut args, req, resume_id.is_some());
+
+    if let Some(sid) = resume_id {
+        args.push(sid.into());
+    }
+    args.push("-".into());
+
+    DriverInvocation {
+        args,
+        stdin: Some(effective_prompt),
+    }
+}
+
+fn build_review_invocation(req: &TurnRequest, target: CodexReviewTarget) -> DriverInvocation {
+    let mut args = vec![
+        "exec".into(),
+        "review".into(),
+        "--json".into(),
+        "--skip-git-repo-check".into(),
+    ];
+    push_common_codex_flags(&mut args, req, true);
+
+    let stdin = match target {
+        CodexReviewTarget::Uncommitted => {
+            args.push("--uncommitted".into());
+            None
+        }
+        CodexReviewTarget::Base(branch) => {
+            args.push("--base".into());
+            args.push(branch);
+            None
+        }
+        CodexReviewTarget::Commit(sha) => {
+            args.push("--commit".into());
+            args.push(sha);
+            None
+        }
+        CodexReviewTarget::CustomPrompt(prompt) => {
+            args.push("-".into());
+            Some(prompt)
+        }
+    };
+
+    DriverInvocation { args, stdin }
+}
+
+fn push_common_codex_flags(args: &mut Vec<String>, req: &TurnRequest, subcommand_mode: bool) {
     if let Some(model) = req
         .model
         .as_deref()
@@ -50,7 +108,7 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
 
     match req.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some("read" | "plan" | "read-only") => {
-            if resume_id.is_some() {
+            if subcommand_mode {
                 args.push("-c".into());
                 args.push(r#"sandbox_mode="read-only""#.into());
             } else {
@@ -64,7 +122,7 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
             args.push("--dangerously-bypass-approvals-and-sandbox".into());
         }
         Some("auto" | "default" | "accept-edits") | None | Some(_) => {
-            if resume_id.is_some() {
+            if subcommand_mode {
                 args.push("-c".into());
                 args.push(r#"sandbox_mode="workspace-write""#.into());
             } else {
@@ -74,16 +132,6 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
             args.push("-c".into());
             args.push(r#"approval_policy="never""#.into());
         }
-    }
-
-    if let Some(sid) = resume_id {
-        args.push(sid.into());
-    }
-    args.push("-".into());
-
-    DriverInvocation {
-        args,
-        stdin: Some(req.prompt.clone()),
     }
 }
 
@@ -97,11 +145,17 @@ impl AgentDriver for CodexDriver {
     }
 
     fn new_parser(&self, req: &TurnRequest) -> Box<dyn TurnParser> {
+        let is_review = matches!(
+            resolve_codex_slash(&req.prompt, &req.cwd, &req.home),
+            Some(CodexSlashAction::Review(_))
+        );
+        let preserve_existing_thread = is_review && req.external_session_id.is_some();
         Box::new(CodexTurnParser {
             turn_id: req.turn_id.clone(),
             requested_model: req.model.clone(),
             requested_mode: req.mode.clone(),
             last_thread_id: req.external_session_id.clone(),
+            preserve_existing_thread,
             started_at: Instant::now(),
             next_step: 1,
             item_steps: HashMap::new(),
@@ -117,6 +171,7 @@ struct CodexTurnParser {
     requested_model: Option<String>,
     requested_mode: Option<String>,
     last_thread_id: Option<String>,
+    preserve_existing_thread: bool,
     started_at: Instant,
     next_step: u64,
     item_steps: HashMap<String, u64>,
@@ -346,8 +401,10 @@ impl TurnParser for CodexTurnParser {
             Some("thread.started") => {
                 if let Some(tid) = val.get("thread_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     let s = tid.to_string();
-                    self.last_thread_id = Some(s.clone());
-                    out.external_session_id = Some(s.clone());
+                    if !self.preserve_existing_thread {
+                        self.last_thread_id = Some(s.clone());
+                        out.external_session_id = Some(s.clone());
+                    }
                     out.events.push(ChatEvent::Init {
                         turn_id: self.turn_id.clone(),
                         conversation_id: s,
@@ -448,11 +505,53 @@ mod tests {
             turn_id: "t1".into(),
             prompt: "refactor src/main.rs".into(),
             cwd: PathBuf::from("/tmp"),
+            home: PathBuf::from("/tmp"),
             external_session_id: ext.map(str::to_string),
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
             mode: mode.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn builds_review_subcommand_invocations() {
+        let mut r = req(Some("gpt-6.2-sol"), Some("high"), Some("auto"), Some("thr-existing"));
+        r.prompt = "/review".into();
+        let inv = CodexDriver.build_invocation(&r);
+        assert_eq!(inv.stdin, None);
+        assert_eq!(
+            inv.args,
+            vec![
+                "exec",
+                "review",
+                "--json",
+                "--skip-git-repo-check",
+                "-m",
+                "gpt-6.2-sol",
+                "-c",
+                r#"model_reasoning_effort="high""#,
+                "-c",
+                r#"sandbox_mode="workspace-write""#,
+                "-c",
+                r#"approval_policy="never""#,
+                "--uncommitted",
+            ]
+        );
+
+        let mut p = CodexDriver.new_parser(&r);
+        let out = p.parse_line(r#"{"type":"thread.started","thread_id":"thr-review-temp"}"#);
+        assert_eq!(out.external_session_id, None);
+        assert_eq!(p.external_session_id().as_deref(), Some("thr-existing"));
+
+        r.prompt = "/review --base main".into();
+        let base_inv = CodexDriver.build_invocation(&r);
+        assert_eq!(base_inv.stdin, None);
+        assert!(base_inv.args.windows(2).any(|w| w == ["--base", "main"]));
+
+        r.prompt = "/review check error handling".into();
+        let custom_inv = CodexDriver.build_invocation(&r);
+        assert_eq!(custom_inv.stdin.as_deref(), Some("check error handling"));
+        assert_eq!(custom_inv.args.last().map(String::as_str), Some("-"));
     }
 
     #[test]

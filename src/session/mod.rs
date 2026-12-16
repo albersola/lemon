@@ -9,7 +9,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::{
-    chat::{AgentKind, ChatEvent, ChatRuntime, TurnRequest, driver_for, run_turn},
+    chat::{AgentKind, ChatEvent, ChatRuntime, TurnRequest, commands, driver_for, run_turn},
     db::{Db, SessionRow, SessionState},
     shell::Shell,
     workspace::git,
@@ -266,6 +266,41 @@ impl Session {
         let agent_name = self.agent.as_str().to_string();
         let tid = turn_id.clone();
 
+        if commands::is_session_clear_command(&trimmed) {
+            tokio::spawn(async move {
+                self.chat
+                    .emit(ChatEvent::UserMessage {
+                        turn_id: tid.clone(),
+                        text: trimmed,
+                        model: cfg.model.clone(),
+                        effort: cfg.effort.clone(),
+                        mode: cfg.mode.clone(),
+                    })
+                    .await;
+                self.chat.clear_external_session_id();
+                self.chat
+                    .emit(ChatEvent::TextDelta {
+                        turn_id: tid.clone(),
+                        step_index: 1,
+                        text: "Conversation context cleared. The next message will start a fresh session.".into(),
+                    })
+                    .await;
+                self.chat
+                    .emit(ChatEvent::TurnDone {
+                        turn_id: tid,
+                        status: "SUCCESS".into(),
+                        conversation_id: None,
+                        duration_seconds: Some(0.0),
+                        usage: None,
+                        denied_actions: Vec::new(),
+                    })
+                    .await;
+                self.chat.end_turn();
+                self.publish(|info| AppEvent::Updated { session: info });
+            });
+            return Ok(turn_id);
+        }
+
         tokio::spawn(async move {
             self.chat
                 .emit(ChatEvent::UserMessage {
@@ -289,6 +324,7 @@ impl Session {
                 turn_id: tid,
                 prompt: trimmed,
                 cwd: self.cwd.clone(),
+                home: home.clone(),
                 external_session_id: cfg.external_session_id,
                 model: cfg.model,
                 effort: cfg.effort,

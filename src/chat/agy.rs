@@ -275,6 +275,17 @@ impl TurnParser for AgyTurnParser {
                     _ => {}
                 }
             }
+            "command" => {
+                let cmd_obj = val.get("command").unwrap_or(&val);
+                if let Some(text) = extract_agy_command_text(cmd_obj) {
+                    self.streamed_text = true;
+                    out.events.push(ChatEvent::TextDelta {
+                        turn_id: self.turn_id.clone(),
+                        step_index: u64::MAX - 1,
+                        text,
+                    });
+                }
+            }
             "result" => {
                 let Some(res) = val.get("result") else { return out };
                 self.got_result = true;
@@ -287,13 +298,24 @@ impl TurnParser for AgyTurnParser {
                     self.last_conv_id = Some(cid.clone());
                     out.external_session_id = Some(cid.clone());
                 }
-                let response_text = res.get("response").and_then(Value::as_str).unwrap_or("");
-                if !self.streamed_text && !response_text.is_empty() {
+                let response_text = res
+                    .get("response")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        res.get("command")
+                            .and_then(extract_agy_command_text)
+                            .or_else(|| res.get("message").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
+                    });
+                if !self.streamed_text
+                    && let Some(text) = response_text
+                {
                     self.streamed_text = true;
                     out.events.push(ChatEvent::TextDelta {
                         turn_id: self.turn_id.clone(),
                         step_index: u64::MAX,
-                        text: response_text.to_string(),
+                        text,
                     });
                 }
                 let status = res
@@ -329,6 +351,23 @@ impl TurnParser for AgyTurnParser {
     }
 }
 
+fn extract_agy_command_text(v: &Value) -> Option<String> {
+    for key in ["message", "output", "text", "markdown", "response"] {
+        if let Some(s) = v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(s.to_string());
+        }
+    }
+    if let Some(data) = v.get("data").filter(|d| !d.is_null()) {
+        if let Some(s) = data.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(s.to_string());
+        }
+        if let Ok(pretty) = serde_json::to_string_pretty(data) {
+            return Some(format!("```json\n{pretty}\n```"));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -340,11 +379,23 @@ mod tests {
             turn_id: "t1".into(),
             prompt: "-hello".into(),
             cwd: PathBuf::from("/tmp"),
+            home: PathBuf::from("/tmp"),
             external_session_id: ext.map(str::to_string),
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
             mode: mode.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn parses_command_event_output() {
+        let r = req(Some("gemini-4-neon"), Some("high"), Some("auto"), None);
+        let mut p = AgyDriver.new_parser(&r);
+        let out = p.parse_line(r#"{"event":"command","command":{"name":"compact","message":"Conversation compacted."}}"#);
+        assert!(matches!(
+            out.events.first(),
+            Some(ChatEvent::TextDelta { text, .. }) if text == "Conversation compacted."
+        ));
     }
 
     #[test]
