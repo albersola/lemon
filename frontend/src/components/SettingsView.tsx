@@ -1,11 +1,14 @@
 import { AgentModelPicker } from './AgentModelPicker'
+import { ProvidersSettingsSection } from './ProvidersSettingsSection'
 import {
   AGENTS,
   DEFAULT_SETTINGS,
   EFFORT_LABELS,
   NAMING_MODELS,
   getAgentDef,
+  getEnabledAgents,
   getVisibleModels,
+  isProviderEnabled,
   resolveAgentSelection,
   resolveEffort,
   resolveMode,
@@ -25,6 +28,11 @@ const NAMING_AGENTS: { id: NamingAgentId; label: string; color: string }[] = [
 export function SettingsView() {
   const [settings, setSettings] = useSettings()
   const sync = useSettingsSync()
+  const enabledAgents = getEnabledAgents(settings)
+  const activeAgents = enabledAgents.length > 0 ? enabledAgents : AGENTS
+  const activeNamingAgents = NAMING_AGENTS.filter(
+    (a) => enabledAgents.length === 0 || isProviderEnabled(a.id, settings),
+  )
   const namingModels = NAMING_MODELS[settings.naming.agent]
   const defaultAgentDef = getAgentDef(settings.defaultAgent)
   const defaultAgentModels = getVisibleModels(defaultAgentDef, settings)
@@ -131,6 +139,8 @@ export function SettingsView() {
           </div>
         </header>
 
+        <ProvidersSettingsSection />
+
         <section className="settings-card">
           <div className="settings-card-head">
             <div>
@@ -152,6 +162,7 @@ export function SettingsView() {
                 modelId={settings.defaultModel}
                 effort={settings.defaultEffort}
                 hiddenModels={settings.hiddenModels}
+                enabledProviders={settings.enabledProviders}
                 allowAgentSwitch
                 showDefaultEffort
                 direction="auto"
@@ -192,7 +203,7 @@ export function SettingsView() {
           </div>
 
           <div className="settings-fields">
-            {AGENTS.map((a) => {
+            {activeAgents.map((a) => {
               const currentMode = resolveMode(a, settings.defaultModes[a.id])
               const isWarn = currentMode.id === 'unrestricted'
               return (
@@ -257,7 +268,7 @@ export function SettingsView() {
                 <span className="muted">Which installed CLI generates names</span>
               </div>
               <div className="segmented">
-                {NAMING_AGENTS.map((a) => (
+                {activeNamingAgents.map((a) => (
                   <button
                     key={a.id}
                     type="button"
@@ -344,7 +355,7 @@ export function SettingsView() {
           </div>
 
           <div className="settings-fields">
-            {AGENTS.filter((agent) => agent.models.length > 0).map((agent) => {
+            {activeAgents.filter((agent) => agent.models.length > 0).map((agent) => {
               const visibleModels = getVisibleModels(agent, settings)
               return (
                 <div key={agent.id} className="settings-model-section">

@@ -43,6 +43,7 @@ export type AgentModelPickerProps = {
   modelId: string
   effort: EffortSelection
   hiddenModels: LemonSettings['hiddenModels']
+  enabledProviders?: LemonSettings['enabledProviders']
   allowAgentSwitch?: boolean
   showDefaultEffort?: boolean
   direction?: 'auto' | 'up' | 'down'
@@ -59,6 +60,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   modelId,
   effort,
   hiddenModels,
+  enabledProviders,
   allowAgentSwitch = false,
   showDefaultEffort = true,
   direction = 'auto',
@@ -75,6 +77,11 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   const triggerRef = useRef<HTMLButtonElement>(null)
 
   const agentDef = useMemo(() => getAgentDef(agent), [agent])
+  const availableProviders = useMemo(() => {
+    if (!enabledProviders) return AGENTS
+    const filtered = AGENTS.filter((p) => enabledProviders[p.id] !== false || p.id === agent)
+    return filtered.length > 0 ? filtered : AGENTS
+  }, [enabledProviders, agent])
   const visibleModels = useMemo(
     () => getVisibleModels(agentDef, { hiddenModels }),
     [agentDef, hiddenModels],
@@ -217,7 +224,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
             <div className="amp-section amp-providers-section">
               <div className="amp-section-label">Provider</div>
               <div className="amp-providers" role="tablist" aria-label="Provider">
-                {AGENTS.map((p) => {
+                {availableProviders.map((p) => {
                   const isOn = p.id === agent
                   return (
                     <button

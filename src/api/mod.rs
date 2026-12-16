@@ -3,6 +3,7 @@ pub mod auth;
 mod changes;
 mod files;
 mod projects;
+mod providers;
 mod sessions;
 mod settings;
 mod usage;
@@ -65,6 +66,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/usage", get(usage::global))
         .route("/api/stats", get(usage::stats))
         .route("/api/settings", get(settings::get).put(settings::put))
+        .route("/api/providers", get(providers::list))
+        .route("/api/providers/{agent}/install", post(providers::install))
+        .route("/api/providers/{agent}/update", post(providers::update))
         .route("/api/projects", get(projects::list).post(projects::create))
         .route("/api/sessions", get(sessions::list).post(sessions::create))
         .route("/api/sessions/{id}", patch(sessions::rename).delete(sessions::remove))

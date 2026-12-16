@@ -1,6 +1,7 @@
 pub mod changes;
 pub mod files;
 pub mod git;
+pub mod providers;
 pub mod usage;
 
 use std::fmt;
