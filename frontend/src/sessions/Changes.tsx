@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type Change, type DiffBase, type FileDiff, type SessionInfo } from '../lib/api'
 import { tokenize, type Token } from '../lib/highlight'
+import { useTheme } from '../lib/settings'
 
 export type ChangesState = { base: DiffBase } & ({ files: Change[]; at: number } | { error: string })
 
@@ -198,6 +199,7 @@ function DiffView({
   base: DiffBase
   onBack?: () => void
 }) {
+  const theme = useTheme()
   const [diff, setDiff] = useState<FileDiff | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tokens, setTokens] = useState<Token[][] | null>(null)
@@ -217,11 +219,11 @@ function DiffView({
   useEffect(() => {
     if (!parsed) return
     let cancelled = false
-    tokenize(change.path, parsed.contents).then((t) => !cancelled && setTokens(t))
+    tokenize(change.path, parsed.contents, theme).then((t) => !cancelled && setTokens(t))
     return () => {
       cancelled = true
     }
-  }, [parsed, change.path])
+  }, [parsed, change.path, theme])
 
   return (
     <>

@@ -7,11 +7,10 @@ import { DeleteDialog } from './sessions/DeleteDialog'
 import { SessionView } from './sessions/SessionView'
 import { ArchivedView } from './components/ArchivedView'
 import { SettingsView } from './components/SettingsView'
-import { UsageView } from './components/UsageView'
 import { Sidebar } from './components/Sidebar'
 import { useSessions, type Alert } from './hooks/useSessions'
 import { prefetchProjects } from './hooks/useProjects'
-import { hydrateSettingsFromServer } from './lib/settings'
+import { hydrateSettingsFromServer, loadSettings } from './lib/settings'
 
 type Auth = 'checking' | 'login' | 'ready'
 
@@ -125,11 +124,30 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname))
   const [alerts, setAlerts] = useState<Record<string, Alert>>({})
   const [creating, setCreating] = useState(false)
-  const [confirming, setConfirming] = useState<{ session: SessionInfo; mode: 'archive' | 'delete' } | null>(null)
+  const [confirming, setConfirming] = useState<{
+    session: SessionInfo
+    mode: 'archive' | 'delete'
+    initialWorktree?: boolean
+    initialForce?: boolean
+    initialError?: string | null
+  } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const isNarrow = useMediaQuery('(max-width: 1024px)')
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(loadSidebarCollapsed)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const lastWorkspaceRouteRef = useRef<Route>(
+    route.page === 'settings' || route.page === 'usage' || route.page === 'stats'
+      ? { page: 'new' }
+      : route,
+  )
+
+  const isSettingsLayout = route.page === 'settings' || route.page === 'usage' || route.page === 'stats'
+
+  useEffect(() => {
+    if (!isSettingsLayout) {
+      lastWorkspaceRouteRef.current = route
+    }
+  }, [isSettingsLayout, route])
 
   const toggleSidebar = useCallback(() => {
     if (isNarrow) {
@@ -222,11 +240,33 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
   }
 
   function requestArchive(s: SessionInfo) {
-    if (s.status === 'working' || s.worktree) {
-      setConfirming({ session: s, mode: 'archive' })
-    } else {
-      archive(s).catch((e) => setError(e.message))
+    const settings = loadSettings()
+    const removeWt = Boolean(s.worktree) && settings.archiveRemoveWorktree
+    const forceWt = removeWt && settings.archiveForceRemoveWorktree
+
+    if (s.status === 'working') {
+      setConfirming({
+        session: s,
+        mode: 'archive',
+        initialWorktree: removeWt,
+        initialForce: forceWt,
+      })
+      return
     }
+
+    archive(s, { worktree: removeWt, force: forceWt }).catch((e) => {
+      if (removeWt && !forceWt) {
+        setConfirming({
+          session: s,
+          mode: 'archive',
+          initialWorktree: true,
+          initialForce: false,
+          initialError: e.message,
+        })
+      } else {
+        setError(e.message)
+      }
+    })
   }
 
   function requestDelete(s: SessionInfo) {
@@ -259,6 +299,29 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
 
   const showSidebarToggle = isNarrow || sidebarCollapsed
 
+  if (isSettingsLayout) {
+    return (
+      <div className="app app-settings">
+        <SettingsView
+          routePage={route.page}
+          onNavigatePage={(page) => navigate({ page })}
+          onBack={() => navigate(lastWorkspaceRouteRef.current)}
+          onSelectSession={(id) => select(id)}
+        />
+        {creating && (
+          <NewSessionDialog
+            from={current}
+            onClose={() => setCreating(false)}
+            onCreated={(s) => {
+              setCreating(false)
+              select(s.id)
+            }}
+          />
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="app">
       <Sidebar
@@ -278,7 +341,6 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
         onDismissError={() => setError(null)}
         onSelect={(id) => select(id)}
         onHome={() => navigate({ page: 'new' })}
-        onUsage={() => navigate({ page: 'usage' })}
         onStats={() => navigate({ page: 'stats' })}
         onArchived={() => navigate({ page: 'archived' })}
         onSettings={() => navigate({ page: 'settings' })}
@@ -304,15 +366,7 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
           </button>
         )}
         <div className="main-body">
-          {route.page === 'settings' ? (
-            <SettingsView />
-          ) : route.page === 'usage' || route.page === 'stats' ? (
-            <UsageView
-              tab={route.page}
-              onTabChange={(next) => navigate({ page: next })}
-              onSelectSession={(id) => select(id)}
-            />
-          ) : route.page === 'archived' ? (
+          {route.page === 'archived' ? (
             <ArchivedView
               sessions={archivedList}
               onSelect={(id) => select(id)}
@@ -370,6 +424,9 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
         <DeleteDialog
           session={confirming.session}
           mode={confirming.mode}
+          initialWorktree={confirming.initialWorktree}
+          initialForce={confirming.initialForce}
+          initialError={confirming.initialError}
           onClose={() => setConfirming(null)}
           onConfirm={async (opts) => {
             if (confirming.mode === 'archive') {

@@ -13,7 +13,6 @@ import {
 } from '../lib/settings'
 
 const EFFORT_SHORT: Record<string, string> = {
-  default: 'Auto',
   low: 'Low',
   medium: 'Med',
   high: 'High',
@@ -44,7 +43,6 @@ export type AgentModelPickerProps = {
   effort: EffortSelection
   hiddenModels: LemonSettings['hiddenModels']
   allowAgentSwitch?: boolean
-  showDefaultEffort?: boolean
   direction?: 'auto' | 'up' | 'down'
   disabled?: boolean
   onSelectAgent?: (agent: AgentId) => void
@@ -60,7 +58,6 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   effort,
   hiddenModels,
   allowAgentSwitch = false,
-  showDefaultEffort = true,
   direction = 'auto',
   disabled = false,
   onSelectAgent,
@@ -89,8 +86,6 @@ export const AgentModelPicker = memo(function AgentModelPicker({
     [agentDef, activeModel],
   )
   const activeEffort = resolveEffort(agentDef, activeModel, effort)
-  const effectiveEffort =
-    activeEffort === 'default' ? (activeModel?.defaultVariant ?? 'default') : activeEffort
 
   const modelGroups = useMemo(() => {
     if (agent === 'agy') {
@@ -165,14 +160,12 @@ export const AgentModelPicker = memo(function AgentModelPicker({
 
   const effortBadge =
     effortLevels.length > 0
-      ? EFFORT_SHORT[effectiveEffort] ??
-        EFFORT_LABELS[effectiveEffort as keyof typeof EFFORT_LABELS] ??
-        'Auto'
+      ? EFFORT_SHORT[activeEffort] ?? EFFORT_LABELS[activeEffort]
       : null
 
   const triggerTitle = [
     `${agentDef.label} · ${activeModel?.label ?? ''}`,
-    effortBadge ? `Effort: ${EFFORT_LABELS[effectiveEffort as keyof typeof EFFORT_LABELS] ?? effortBadge}` : null,
+    effortBadge ? `Effort: ${EFFORT_LABELS[activeEffort]}` : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -257,11 +250,6 @@ export const AgentModelPicker = memo(function AgentModelPicker({
                       >
                         <span className="amp-model-opt-main">
                           <span className="amp-model-opt-name">{m.label}</span>
-                          {m.defaultVariant && (
-                            <span className="amp-model-opt-hint">
-                              {EFFORT_SHORT[m.defaultVariant] ?? m.defaultVariant}
-                            </span>
-                          )}
                         </span>
                         {selected && <span className="amp-check">✓</span>}
                       </button>
@@ -280,28 +268,12 @@ export const AgentModelPicker = memo(function AgentModelPicker({
                   <span>Effort</span>
                 </span>
                 <span className="amp-effort-current">
-                  {activeEffort === 'default' && activeModel?.defaultVariant
-                    ? `Auto (${EFFORT_LABELS[activeModel.defaultVariant]})`
-                    : EFFORT_LABELS[effectiveEffort as keyof typeof EFFORT_LABELS] ?? effortBadge}
+                  {EFFORT_LABELS[activeEffort]}
                 </span>
               </div>
               <div className="amp-effort-grid" role="group" aria-label="Reasoning effort">
-                {showDefaultEffort && (
-                  <button
-                    type="button"
-                    className={`amp-effort-pill ${activeEffort === 'default' ? 'on' : ''}`}
-                    onClick={() => handlePickEffort('default')}
-                    title={
-                      activeModel?.defaultVariant
-                        ? `Auto (${EFFORT_LABELS[activeModel.defaultVariant]})`
-                        : 'CLI default'
-                    }
-                  >
-                    Auto
-                  </button>
-                )}
                 {effortLevels.map((level) => {
-                  const isOn = showDefaultEffort ? activeEffort === level : effectiveEffort === level
+                  const isOn = activeEffort === level
                   return (
                     <button
                       key={level}

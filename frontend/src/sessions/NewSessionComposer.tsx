@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, type SessionInfo } from '../lib/api'
 import {
+  DEFAULT_EFFORT,
   getAgentDef,
+  getEffortLevels,
   getVisibleModels,
   resolveAgentSelection,
   resolveEffort,
@@ -107,7 +109,11 @@ export function NewSessionComposer({
     () => visibleModels.find((m) => m.id === modelId) ?? visibleModels[0],
     [visibleModels, modelId],
   )
-  const activeEffort: EffortSelection = activeModel?.id === modelId ? effort : 'default'
+  const activeEffort: EffortSelection = resolveEffort(
+    agentDef,
+    activeModel,
+    activeModel?.id === modelId ? effort : DEFAULT_EFFORT,
+  )
   const mode = useMemo(
     () => resolveMode(agentDef, modeOverrides[agent] ?? settings.defaultModes[agent]),
     [agentDef, agent, modeOverrides, settings.defaultModes],
@@ -226,12 +232,11 @@ export function NewSessionComposer({
     setBusy(true)
     setError(null)
     try {
-      const effectiveEffortVal =
-        activeEffort === 'default' ? (activeModel?.defaultVariant ?? 'default') : activeEffort
+      const hasEffort = getEffortLevels(agentDef, activeModel).length > 0
       const s = await api.createSession({
         agent,
         chat_model: activeModel?.id,
-        chat_effort: effectiveEffortVal,
+        chat_effort: hasEffort ? activeEffort : undefined,
         chat_mode: mode.id,
         project: project?.path,
         worktree: effectiveWorktree && manualBranch.trim() ? manualBranch.trim() : undefined,

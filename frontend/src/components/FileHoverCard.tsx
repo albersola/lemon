@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { formatSize, rawFileUrl, type FileContent } from '../lib/api'
 import { highlight } from '../lib/highlight'
+import { useTheme } from '../lib/settings'
 import { probeFile, type HoverPayload } from '../lib/terminalLinks'
 
 const SNIPPET_BEFORE = 3
@@ -61,6 +62,7 @@ export function FileHoverCard({ hover }: { hover: HoverPayload | null }) {
 }
 
 function FileHoverCardInner({ hover }: { hover: HoverPayload }) {
+  const theme = useTheme()
   const [file, setFile] = useState<FileContent | null>(null)
   const [snippet, setSnippet] = useState<Snippet | null>(null)
 
@@ -72,7 +74,7 @@ function FileHoverCardInner({ hover }: { hover: HoverPayload }) {
       if (found.kind === 'text' && found.text !== null) {
         const s = buildSnippet(found.text, hover.line, hover.endLine)
         setSnippet(s)
-        const h = await highlight(found.path, s.lines.join('\n'))
+        const h = await highlight(found.path, s.lines.join('\n'), theme)
         if (!cancelled && h) {
           const htmlLines = extractShikiLines(h)
           if (htmlLines) setSnippet((cur) => (cur ? { ...cur, htmlLines } : cur))
@@ -82,7 +84,7 @@ function FileHoverCardInner({ hover }: { hover: HoverPayload }) {
     return () => {
       cancelled = true
     }
-  }, [hover.sessionId, hover.path, hover.line, hover.endLine])
+  }, [hover.sessionId, hover.path, hover.line, hover.endLine, theme])
 
   if (!file) return null
 

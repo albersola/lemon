@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { api, formatSize, rawFileUrl, type FileContent, type Tree, type TreeEntry } from '../lib/api'
 import { highlight } from '../lib/highlight'
+import { useTheme } from '../lib/settings'
 
 export type OpenFileTarget = {
   path: string
@@ -170,6 +171,7 @@ type ViewerProps = {
 }
 
 function Viewer({ sessionId, path, line, endLine, seq, onResolved, onBack }: ViewerProps) {
+  const theme = useTheme()
   const [file, setFile] = useState<FileContent | null>(null)
   const [wrap, setWrap] = useState(loadWrap)
   const [html, setHtml] = useState<string | null>(null)
@@ -183,20 +185,27 @@ function Viewer({ sessionId, path, line, endLine, seq, onResolved, onBack }: Vie
     let cancelled = false
     api
       .file(sessionId, path)
-      .then(async (f) => {
+      .then((f) => {
         if (cancelled) return
         setFile(f)
         onResolved(f.path, f.in_cwd)
-        if (f.text !== null) {
-          const h = await highlight(f.path, f.text)
-          if (!cancelled) setHtml(h)
-        }
       })
       .catch((e) => !cancelled && setError(e.message))
     return () => {
       cancelled = true
     }
   }, [sessionId, path, onResolved])
+
+  useEffect(() => {
+    if (!file || file.text === null) return
+    let cancelled = false
+    highlight(file.path, file.text, theme).then((h) => {
+      if (!cancelled) setHtml(h)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [file, theme])
 
   const showingCode = file && (file.kind === 'text' || (file.kind === 'image' && file.mime === 'image/svg+xml' && svgSource))
 

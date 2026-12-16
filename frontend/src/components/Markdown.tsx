@@ -1,5 +1,6 @@
 import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { highlightLang } from '../lib/highlight'
+import { useTheme } from '../lib/settings'
 
 type Props = {
   text: string
@@ -232,20 +233,21 @@ function renderLines(text: string, cwd: string | undefined, onOpenFile: Props['o
 }
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const theme = useTheme()
   const [highlighted, setHighlighted] = useState<{ key: string; html: string } | null>(null)
   const [copied, setCopied] = useState(false)
-  const key = `${lang}\0${code}`
+  const key = `${theme}\0${lang}\0${code}`
 
   useEffect(() => {
     let cancelled = false
     if (!lang) return
-    highlightLang(lang, code).then((res) => {
+    highlightLang(lang, code, theme).then((res) => {
       if (!cancelled && res) setHighlighted({ key, html: res })
     })
     return () => {
       cancelled = true
     }
-  }, [lang, code, key])
+  }, [lang, code, theme, key])
 
   const html = lang && highlighted?.key === key ? highlighted.html : null
 

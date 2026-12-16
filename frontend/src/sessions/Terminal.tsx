@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Terminal as XTerm } from '@xterm/xterm'
+import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { wsUrl } from '../lib/api'
+import { useTheme, type ThemeMode } from '../lib/settings'
 import { FileHoverCard } from '../components/FileHoverCard'
 import {
   createTerminalLinkProvider,
@@ -22,7 +23,41 @@ const HOVER_DELAY_MS = 160
 const RECONNECT_MIN_MS = 500
 const RECONNECT_MAX_MS = 5000
 
+const TERM_THEMES: Record<ThemeMode, ITheme> = {
+  dark: {
+    background: '#111111',
+    foreground: '#dddddd',
+    cursor: '#f5d742',
+    selectionBackground: 'rgba(245, 215, 66, 0.24)',
+  },
+  light: {
+    background: '#ffffff',
+    foreground: '#1f2328',
+    cursor: '#9a6700',
+    cursorAccent: '#ffffff',
+    selectionBackground: 'rgba(29, 95, 214, 0.2)',
+    black: '#24292f',
+    red: '#cf222e',
+    green: '#116329',
+    yellow: '#9a6700',
+    blue: '#0969da',
+    magenta: '#8250df',
+    cyan: '#1b7c83',
+    white: '#6e7781',
+    brightBlack: '#57606a',
+    brightRed: '#a40e26',
+    brightGreen: '#1a7f37',
+    brightYellow: '#bf8700',
+    brightBlue: '#218bff',
+    brightMagenta: '#a475f9',
+    brightCyan: '#3192aa',
+    brightWhite: '#8c959f',
+  },
+}
+
 export function Terminal({ id, active, onRestart, onOpenFile }: Props) {
+  const theme = useTheme()
+  const themeRef = useRef(theme)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const restartRef = useRef(onRestart)
@@ -36,6 +71,7 @@ export function Terminal({ id, active, onRestart, onOpenFile }: Props) {
     restartRef.current = onRestart
     openFileRef.current = onOpenFile
     activeRef.current = active
+    themeRef.current = theme
   })
 
   useEffect(() => {
@@ -65,7 +101,7 @@ export function Terminal({ id, active, onRestart, onOpenFile }: Props) {
       cursorBlink: true,
       fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
       fontSize: 13,
-      theme: { background: '#111111' },
+      theme: TERM_THEMES[themeRef.current],
       linkHandler: {
         activate(_event, text) {
           clearHover()
@@ -197,6 +233,12 @@ export function Terminal({ id, active, onRestart, onOpenFile }: Props) {
       termRef.current = null
     }
   }, [id])
+
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme = TERM_THEMES[theme]
+    }
+  }, [theme])
 
   useEffect(() => {
     if (active) {

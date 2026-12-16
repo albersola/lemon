@@ -8,7 +8,7 @@ type Props = {
   sessions: SessionInfo[]
   archivedCount: number
   selected: string | null
-  activePage: 'new' | 'session' | 'usage' | 'stats' | 'archived' | 'settings'
+  activePage: 'new' | 'session' | 'archived'
   viewingArchived: boolean
   alerts: Record<string, Alert>
   connected: boolean
@@ -21,7 +21,6 @@ type Props = {
   onDismissError: () => void
   onSelect: (id: string) => void
   onHome: () => void
-  onUsage: () => void
   onStats: () => void
   onArchived: () => void
   onSettings: () => void
@@ -151,16 +150,7 @@ export function Sidebar(p: Props) {
       <footer className="sidebar-foot compact-icons" aria-label="Navigation">
         <button
           type="button"
-          className={`sidebar-icon-btn ${p.activePage === 'usage' ? 'active' : ''}`}
-          onClick={p.onUsage}
-          title="Usage & Quotas"
-          aria-label="Usage"
-        >
-          <UsageIcon />
-        </button>
-        <button
-          type="button"
-          className={`sidebar-icon-btn ${p.activePage === 'stats' ? 'active' : ''}`}
+          className="sidebar-icon-btn"
           onClick={p.onStats}
           title="Stats"
           aria-label="Stats"
@@ -181,7 +171,7 @@ export function Sidebar(p: Props) {
         </button>
         <button
           type="button"
-          className={`sidebar-icon-btn ${p.activePage === 'settings' ? 'active' : ''}`}
+          className="sidebar-icon-btn"
           onClick={p.onSettings}
           title="Settings"
           aria-label="Settings"
@@ -200,28 +190,6 @@ function SidebarCollapseIcon() {
       <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" strokeWidth="1.8" />
       <path d="M9 4v16" stroke="currentColor" strokeWidth="1.8" />
       <path d="M15 10l-2 2 2 2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function UsageIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 3a9 9 0 1 0 9 9"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 12l5-5"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
     </svg>
   )
 }

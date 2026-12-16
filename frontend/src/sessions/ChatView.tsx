@@ -11,6 +11,7 @@ import {
 import {
   EFFORT_LABELS,
   getAgentDef,
+  getEffortLevels,
   getVisibleModels,
   resolveAgentSelection,
   resolveEffort,
@@ -20,6 +21,7 @@ import {
 } from '../lib/settings'
 import { formatTokens } from '../lib/usageFormat'
 import { AgentModelPicker } from '../components/AgentModelPicker'
+import { PermissionModePicker } from '../components/PermissionModePicker'
 import { Markdown } from '../components/Markdown'
 
 type Props = {
@@ -319,13 +321,11 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
   )
 
   const [draft, setDraft] = useState('')
-  const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [pinnedBottom, setPinnedBottom] = useState(true)
 
   const wsRef = useRef<WebSocket | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const modeAnchorRef = useRef<HTMLDivElement>(null)
   const onTurnFinishedRef = useRef(onTurnFinished)
   const prevBusyRef = useRef(false)
 
@@ -336,7 +336,7 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
   const applyServerConfig = useCallback(
     (cfg: ChatConfig) => {
       if (cfg.model) setModelId(cfg.model)
-      if (cfg.effort) setEffort(cfg.effort)
+      if (cfg.effort && cfg.effort !== 'default') setEffort(cfg.effort)
       if (cfg.mode) setModeId(cfg.mode)
     },
     [],
@@ -398,23 +398,6 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
   }, [busy])
 
   useEffect(() => {
-    if (!modeMenuOpen) return
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node
-      if (!modeAnchorRef.current?.contains(t)) setModeMenuOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setModeMenuOpen(false)
-    }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [modeMenuOpen])
-
-  useEffect(() => {
     const el = textareaRef.current
     if (!el) return
     el.style.height = 'auto'
@@ -452,8 +435,8 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
   const activeModel =
     visibleModels.find((m) => m.id === modelId) ??
     visibleModels[0]
+  const hasEffort = getEffortLevels(agentDef, activeModel).length > 0
   const activeEffort = resolveEffort(agentDef, activeModel, effort)
-  const effectiveEffort = activeEffort === 'default' ? (activeModel?.defaultVariant ?? 'default') : activeEffort
   const activeMode = resolveMode(agentDef, modeId)
 
   function syncConfig(next: { model?: string; effort?: string; mode?: string }) {
@@ -471,20 +454,19 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
   }
 
   function chooseEffort(nextEffort: string) {
-    setEffort(nextEffort)
-    syncConfig({ model: activeModel?.id ?? modelId, effort: nextEffort })
+    const resolved = resolveEffort(agentDef, activeModel, nextEffort)
+    setEffort(resolved)
+    syncConfig({ model: activeModel?.id ?? modelId, effort: resolved })
   }
 
   function chooseMode(nextMode: string) {
     setModeId(nextMode)
-    setModeMenuOpen(false)
     syncConfig({ mode: nextMode })
   }
 
   function sendPrompt(text: string, overrideMode?: string) {
     const clean = text.trim()
     if (!clean || busy || wsRef.current?.readyState !== WebSocket.OPEN) return
-    const effToSend = effectiveEffort
     const modeToSend = overrideMode ?? activeMode.id
     if (overrideMode) setModeId(overrideMode)
     setPinnedBottom(true)
@@ -493,7 +475,7 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
         type: 'prompt',
         text: clean,
         model: activeModel?.id ?? modelId,
-        effort: effToSend,
+        effort: hasEffort ? activeEffort : undefined,
         mode: modeToSend,
       }),
     )
@@ -715,47 +697,24 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
                   effort={activeEffort}
                   hiddenModels={settings.hiddenModels}
                   allowAgentSwitch={false}
-                  showDefaultEffort={agentDef.id !== 'agy'}
                   direction="up"
                   disabled={busy}
                   onSelectModel={chooseModel}
                   onSelectEffort={chooseEffort}
-                  onOpenChange={(isOpen) => {
-                    if (isOpen) setModeMenuOpen(false)
-                  }}
+                  onReturnFocus={() => requestAnimationFrame(() => textareaRef.current?.focus())}
                 />
 
-                <div className="chat-pop-anchor" ref={modeAnchorRef}>
-                  <button
-                    type="button"
-                    className={`chat-pill mode-pill ${activeMode.id === 'unrestricted' ? 'warn' : ''} ${modeMenuOpen ? 'open' : ''}`}
-                    onClick={() => setModeMenuOpen((v) => !v)}
+                {agentDef.modes.length > 0 && (
+                  <PermissionModePicker
+                    modes={agentDef.modes}
+                    value={activeMode.id}
+                    direction="up"
+                    size="md"
                     disabled={busy}
-                    title="Agent permission mode"
-                  >
-                    <ShieldIcon />
-                    <span>{activeMode.label}</span>
-                  </button>
-                  {modeMenuOpen && (
-                    <div className="chat-popover compact-popover">
-                      <div className="chat-pop-group-title">Permission mode</div>
-                      {agentDef.modes.map((m) => {
-                        const isOn = activeMode.id === m.id
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            className={`chat-pop-option ${isOn ? 'active' : ''}`}
-                            onClick={() => chooseMode(m.id)}
-                          >
-                            <span>{m.label}</span>
-                            {isOn && <span className="chat-pop-check">✓</span>}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
+                    onChange={chooseMode}
+                    onReturnFocus={() => requestAnimationFrame(() => textareaRef.current?.focus())}
+                  />
+                )}
               </div>
 
               <div className="chat-controls-right">
@@ -952,19 +911,6 @@ function BrainIcon() {
       />
       <path
         d="M14.5 4a3.5 3.5 0 0 1 3.4 2.7A3 3 0 0 1 20 9.5a3 3 0 0 1-1 2.2A3 3 0 0 1 18 17a3 3 0 0 1-3.5 2.9V4Z"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
-}
-
-function ShieldIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3Z"
         stroke="currentColor"
         strokeWidth="1.7"
         strokeLinejoin="round"

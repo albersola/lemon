@@ -1,6 +1,10 @@
 import type { HighlighterCore, LanguageRegistration } from 'shiki/core'
+import { getCurrentTheme, type ThemeMode } from './settings'
 
-const THEME = 'github-dark-default'
+const SHIKI_THEME: Record<ThemeMode, string> = {
+  dark: 'github-dark-default',
+  light: 'github-light-default',
+}
 const MAX_HIGHLIGHT_CHARS = 300_000
 
 type Loader = () => Promise<{ default: LanguageRegistration[] }>
@@ -124,7 +128,10 @@ function getHighlighter() {
       import('shiki/engine/javascript'),
     ])
     return createHighlighterCore({
-      themes: [import('shiki/themes/github-dark-default.mjs')],
+      themes: [
+        import('shiki/themes/github-dark-default.mjs'),
+        import('shiki/themes/github-light-default.mjs'),
+      ],
       langs: [],
       engine: createJavaScriptRegexEngine(),
     })
@@ -134,39 +141,51 @@ function getHighlighter() {
 
 export type Token = { content: string; color?: string; fontStyle?: number }
 
-export async function tokenize(path: string, lines: string[]): Promise<Token[][] | null> {
+export async function tokenize(
+  path: string,
+  lines: string[],
+  theme: ThemeMode = getCurrentTheme(),
+): Promise<Token[][] | null> {
   const lang = guessLang(path)
   const text = lines.join('\n')
   if (!lang || text.length > MAX_HIGHLIGHT_CHARS) return null
   try {
     const h = await getHighlighter()
     if (!h.getLoadedLanguages().includes(lang)) await h.loadLanguage(LANGS[lang]())
-    return h.codeToTokensBase(text, { lang, theme: THEME })
+    return h.codeToTokensBase(text, { lang, theme: SHIKI_THEME[theme] })
   } catch (e) {
     console.warn('tokenize failed', path, e)
     return null
   }
 }
 
-export async function highlight(path: string, text: string): Promise<string | null> {
+export async function highlight(
+  path: string,
+  text: string,
+  theme: ThemeMode = getCurrentTheme(),
+): Promise<string | null> {
   const lang = guessLang(path)
   if (!lang || text.length > MAX_HIGHLIGHT_CHARS) return null
-  return highlightByLang(lang, text)
+  return highlightByLang(lang, text, theme)
 }
 
-export async function highlightLang(rawLang: string, text: string): Promise<string | null> {
+export async function highlightLang(
+  rawLang: string,
+  text: string,
+  theme: ThemeMode = getCurrentTheme(),
+): Promise<string | null> {
   const key = rawLang.trim().toLowerCase()
   if (!key || text.length > MAX_HIGHLIGHT_CHARS) return null
   const lang = key in LANGS ? key : BY_EXT[key] ?? null
   if (!lang || !(lang in LANGS)) return null
-  return highlightByLang(lang, text)
+  return highlightByLang(lang, text, theme)
 }
 
-async function highlightByLang(lang: string, text: string): Promise<string | null> {
+async function highlightByLang(lang: string, text: string, theme: ThemeMode): Promise<string | null> {
   try {
     const h = await getHighlighter()
     if (!h.getLoadedLanguages().includes(lang)) await h.loadLanguage(LANGS[lang]())
-    return h.codeToHtml(text, { lang, theme: THEME })
+    return h.codeToHtml(text, { lang, theme: SHIKI_THEME[theme] })
   } catch (e) {
     console.warn('highlight failed', lang, e)
     return null
