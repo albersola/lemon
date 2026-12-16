@@ -12,7 +12,10 @@ use crate::{
     config::Config,
     db::{Db, SessionRow},
     session::{AppEvent, Session, SessionInfo, SpawnOpts},
-    workspace::usage::{QuotaCache, StatsCache},
+    workspace::{
+        providers::ProviderCache,
+        usage::{QuotaCache, StatsCache},
+    },
 };
 
 pub const KILL_GRACE: Duration = Duration::from_secs(3);
@@ -25,6 +28,7 @@ pub struct AppState {
     pub db: Db,
     pub usage: Arc<QuotaCache>,
     pub stats: Arc<StatsCache>,
+    pub providers: Arc<ProviderCache>,
     pub shutdown: CancellationToken,
 }
 
@@ -37,6 +41,7 @@ impl AppState {
             db,
             usage: QuotaCache::new(),
             stats: StatsCache::new(),
+            providers: ProviderCache::new(),
             shutdown: CancellationToken::new(),
         }
     }

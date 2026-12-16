@@ -3,19 +3,21 @@ import { api, type AgentKind } from './api'
 
 export type AgentId = AgentKind
 export type NamingAgentId = AgentKind
+export type ThemeMode = 'dark' | 'light'
 
 export const EFFORT_LABELS = {
-  default: 'Default',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
   xhigh: 'XHigh',
   max: 'Max',
   ultra: 'Ultra',
-}
+} as const
 
-type Effort = Exclude<keyof typeof EFFORT_LABELS, 'default'>
-export type EffortSelection = Effort | 'default'
+export type Effort = keyof typeof EFFORT_LABELS
+export type EffortSelection = Effort
+
+export const DEFAULT_EFFORT: EffortSelection = 'high'
 
 export type AgentModelSelection = {
   model: string
@@ -26,7 +28,6 @@ export type ModelOption = {
   id: string
   label: string
   effortLevels?: readonly Effort[]
-  defaultVariant?: Effort
 }
 
 type SessionMode = {
@@ -72,11 +73,11 @@ export const AGENTS: AgentDef[] = [
     effortLevels: standardEfforts,
     modes: STANDARD_MODES,
     models: [
-      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', effortLevels: ['low', 'medium', 'high', 'xhigh'], defaultVariant: 'high' },
-      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', effortLevels: ['low', 'medium', 'high'], defaultVariant: 'medium' },
-      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', effortLevels: ['low', 'medium', 'high', 'xhigh'], defaultVariant: 'high' },
-      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', effortLevels: ['low', 'medium', 'high'], defaultVariant: 'high' },
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', effortLevels: ['low', 'medium', 'high'], defaultVariant: 'high' },
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', effortLevels: ['low', 'medium', 'high', 'xhigh'] },
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', effortLevels: ['low', 'medium', 'high'] },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', effortLevels: ['low', 'medium', 'high', 'xhigh'] },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', effortLevels: ['low', 'medium', 'high'] },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', effortLevels: ['low', 'medium', 'high'] },
       { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', effortLevels: [] },
       { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', effortLevels: [] },
       { id: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)', effortLevels: [] },
@@ -102,6 +103,25 @@ export const AGENTS: AgentDef[] = [
   },
 ]
 
+export type EnabledProviders = Record<AgentId, boolean>
+
+export const DEFAULT_ENABLED_PROVIDERS: EnabledProviders = {
+  claude: true,
+  agy: true,
+  codex: true,
+}
+
+export function isProviderEnabled(
+  agent: AgentId,
+  settings: Pick<LemonSettings, 'enabledProviders'>,
+): boolean {
+  return settings.enabledProviders[agent] !== false
+}
+
+export function getEnabledAgents(settings: Pick<LemonSettings, 'enabledProviders'>): AgentDef[] {
+  return AGENTS.filter((a) => isProviderEnabled(a.id, settings))
+}
+
 export function getAgentDef(agent: AgentId | string | null | undefined): AgentDef {
   return AGENTS.find((a) => a.id === agent) ?? AGENTS[0]
 }
@@ -117,7 +137,11 @@ export function getEffortLevels(agent: AgentDef, model?: ModelOption) {
 }
 
 export function resolveEffort(agent: AgentDef, model: ModelOption | undefined, effort: unknown): EffortSelection {
-  return getEffortLevels(agent, model).find((level) => level === effort) ?? 'default'
+  const levels = getEffortLevels(agent, model)
+  if (levels.length === 0) return DEFAULT_EFFORT
+  const matched = levels.find((level) => level === effort)
+  if (matched) return matched
+  return levels.includes(DEFAULT_EFFORT) ? DEFAULT_EFFORT : levels[0]
 }
 
 function normalizeModeId(value: unknown): string {
@@ -141,12 +165,12 @@ export function resolveAgentSelection(
   const visible = getVisibleModels(agent, settings)
   const saved = settings.agentModels[agent.id]
   const candidateModelId = saved?.model ?? (settings.defaultAgent === agent.id ? settings.defaultModel : undefined)
-  const candidateEffort = saved?.effort ?? (settings.defaultAgent === agent.id ? settings.defaultEffort : 'default')
+  const candidateEffort = saved?.effort ?? (settings.defaultAgent === agent.id ? settings.defaultEffort : DEFAULT_EFFORT)
   const matched = candidateModelId ? visible.find((m) => m.id === candidateModelId) : undefined
   const model = matched ?? visible[0]
   return {
     model: model?.id ?? '',
-    effort: matched ? resolveEffort(agent, model, candidateEffort) : 'default',
+    effort: resolveEffort(agent, model, matched ? candidateEffort : DEFAULT_EFFORT),
   }
 }
 
@@ -174,24 +198,34 @@ export type NamingSettings = {
 }
 
 export type LemonSettings = {
+  theme: ThemeMode
   defaultAgent: AgentId
   defaultModel: string
   defaultEffort: EffortSelection
   agentModels: Partial<Record<AgentId, AgentModelSelection>>
   defaultModes: Partial<Record<AgentId, string>>
   hiddenModels: Partial<Record<AgentId, string[]>>
+  enabledProviders: EnabledProviders
+  providersAutoDetected: boolean
   defaultWorktree: boolean
+  archiveRemoveWorktree: boolean
+  archiveForceRemoveWorktree: boolean
   naming: NamingSettings
 }
 
 export const DEFAULT_SETTINGS: LemonSettings = {
+  theme: 'dark',
   defaultAgent: 'claude',
   defaultModel: 'sonnet',
-  defaultEffort: 'default',
+  defaultEffort: DEFAULT_EFFORT,
   agentModels: {},
   defaultModes: {},
   hiddenModels: {},
+  enabledProviders: { ...DEFAULT_ENABLED_PROVIDERS },
+  providersAutoDetected: false,
   defaultWorktree: true,
+  archiveRemoveWorktree: false,
+  archiveForceRemoveWorktree: false,
   naming: {
     enabled: true,
     agent: 'claude',
@@ -213,6 +247,7 @@ let syncStatus: SettingsSyncStatus = { state: 'local', updatedAt: null, error: n
 const syncListeners = new Set<() => void>()
 let saveTimer: number | undefined
 let hydrated = false
+let hydrationPromise: Promise<void> | null = null
 
 function setSyncStatus(next: SettingsSyncStatus) {
   syncStatus = next
@@ -236,10 +271,31 @@ export function useSettingsSync(): SettingsSyncStatus {
 
 export function normalizeSettings(parsed: Partial<LemonSettings> | null | undefined): LemonSettings {
   if (!parsed || typeof parsed !== 'object') return DEFAULT_SETTINGS
-  const defaultAgent =
+  const enabledProviders: EnabledProviders = { ...DEFAULT_ENABLED_PROVIDERS }
+  const hasExplicitProviders = Boolean(
+    parsed.enabledProviders && typeof parsed.enabledProviders === 'object',
+  )
+  if (hasExplicitProviders) {
+    for (const item of AGENTS) {
+      const val = parsed.enabledProviders?.[item.id]
+      if (typeof val === 'boolean') {
+        enabledProviders[item.id] = val
+      }
+    }
+  }
+  const providersAutoDetected =
+    typeof parsed.providersAutoDetected === 'boolean'
+      ? parsed.providersAutoDetected
+      : hasExplicitProviders
+  const enabledAgents = AGENTS.filter((a) => enabledProviders[a.id] !== false)
+  const requestedAgent =
     parsed.defaultAgent && AGENTS.some((a) => a.id === parsed.defaultAgent)
       ? parsed.defaultAgent
       : DEFAULT_SETTINGS.defaultAgent
+  const defaultAgent =
+    enabledAgents.length === 0 || enabledAgents.some((a) => a.id === requestedAgent)
+      ? requestedAgent
+      : enabledAgents[0].id
   const agent = AGENTS.find((a) => a.id === defaultAgent)!
   const hiddenModels: LemonSettings['hiddenModels'] = {}
   const defaultModes: LemonSettings['defaultModes'] = {}
@@ -267,9 +323,12 @@ export function normalizeSettings(parsed: Partial<LemonSettings> | null | undefi
       }
     }
   }
-  const savedModel = parsed.defaultModel ?? DEFAULT_SETTINGS.defaultModel
+  const agentSwitched = defaultAgent !== requestedAgent
+  const savedModel = agentSwitched
+    ? (agentModels[defaultAgent]?.model ?? getVisibleModels(agent, { hiddenModels })[0].id)
+    : (parsed.defaultModel ?? DEFAULT_SETTINGS.defaultModel)
   let model = agent.models.find((m) => m.id === savedModel)
-  let effort = parsed.defaultEffort
+  let effort = agentSwitched ? (agentModels[defaultAgent]?.effort ?? DEFAULT_EFFORT) : parsed.defaultEffort
   if (!model && defaultAgent === 'agy') {
     for (const candidate of agent.models) {
       const variant = candidate.effortLevels?.find((level) => savedModel === `${candidate.id}-${level}`)
@@ -283,26 +342,43 @@ export function normalizeSettings(parsed: Partial<LemonSettings> | null | undefi
   const visibleModels = getVisibleModels(agent, { hiddenModels })
   if (!model || !visibleModels.includes(model)) {
     model = visibleModels[0]
-    effort = 'default'
+    effort = DEFAULT_EFFORT
   }
-  const namingAgent: NamingAgentId =
+  const requestedNamingAgent: NamingAgentId =
     parsed.naming?.agent && parsed.naming.agent in NAMING_MODELS
       ? parsed.naming.agent
       : DEFAULT_SETTINGS.naming.agent
+  const theme: ThemeMode = parsed.theme === 'light' ? 'light' : 'dark'
+  const namingAgent: NamingAgentId =
+    enabledAgents.length === 0 || enabledAgents.some((a) => a.id === requestedNamingAgent)
+      ? requestedNamingAgent
+      : enabledAgents[0].id
+  const namingAgentSwitched = namingAgent !== requestedNamingAgent
   return {
+    theme,
     defaultAgent,
     defaultModel: model?.id ?? visibleModels[0].id,
     defaultEffort: resolveEffort(agent, model, effort),
     agentModels,
     defaultModes,
     hiddenModels,
+    enabledProviders,
+    providersAutoDetected,
     defaultWorktree:
       typeof parsed.defaultWorktree === 'boolean' ? parsed.defaultWorktree : DEFAULT_SETTINGS.defaultWorktree,
+    archiveRemoveWorktree:
+      typeof parsed.archiveRemoveWorktree === 'boolean'
+        ? parsed.archiveRemoveWorktree
+        : DEFAULT_SETTINGS.archiveRemoveWorktree,
+    archiveForceRemoveWorktree:
+      typeof parsed.archiveForceRemoveWorktree === 'boolean'
+        ? parsed.archiveForceRemoveWorktree
+        : DEFAULT_SETTINGS.archiveForceRemoveWorktree,
     naming: {
       enabled: typeof parsed.naming?.enabled === 'boolean' ? parsed.naming.enabled : DEFAULT_SETTINGS.naming.enabled,
       agent: namingAgent,
       model:
-        typeof parsed.naming?.model === 'string' && parsed.naming.model.trim()
+        !namingAgentSwitched && typeof parsed.naming?.model === 'string' && parsed.naming.model.trim()
           ? parsed.naming.model
           : NAMING_MODELS[namingAgent][0].id,
       instructions: typeof parsed.naming?.instructions === 'string' ? parsed.naming.instructions : '',
@@ -320,11 +396,23 @@ export function loadSettings(): LemonSettings {
   }
 }
 
+export function applyTheme(theme: ThemeMode) {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  root.dataset.theme = theme
+  root.style.colorScheme = theme
+}
+
+export function getCurrentTheme(): ThemeMode {
+  return loadSettings().theme
+}
+
 function persistLocal(next: LemonSettings) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
   } catch {
   }
+  applyTheme(next.theme)
   for (const fn of listeners) fn()
 }
 
@@ -347,11 +435,15 @@ function scheduleServerSave(next: LemonSettings) {
   }, 220)
 }
 
+export function whenSettingsHydrated(): Promise<void> {
+  return hydrationPromise ?? Promise.resolve()
+}
+
 export function hydrateSettingsFromServer() {
   if (hydrated) return
   hydrated = true
   setSyncStatus({ state: 'loading', updatedAt: syncStatus.updatedAt, error: null })
-  api
+  hydrationPromise = api
     .getSettings()
     .then((res) => {
       if (res.settings) {
@@ -388,13 +480,13 @@ export function hydrateSettingsFromServer() {
 }
 
 export function saveSettings(next: LemonSettings) {
-  const normalized: LemonSettings = {
+  const normalized = normalizeSettings({
     ...next,
     agentModels: {
       ...next.agentModels,
       [next.defaultAgent]: { model: next.defaultModel, effort: next.defaultEffort },
     },
-  }
+  })
   persistLocal(normalized)
   scheduleServerSave(normalized)
 }
@@ -403,11 +495,52 @@ export function updateSettings(patch: Partial<LemonSettings>) {
   saveSettings({ ...loadSettings(), ...patch })
 }
 
+export function setProviderEnabled(agent: AgentId, enabled: boolean) {
+  const current = loadSettings()
+  saveSettings({
+    ...current,
+    enabledProviders: {
+      ...current.enabledProviders,
+      [agent]: enabled,
+    },
+    providersAutoDetected: true,
+  })
+}
+
+export function applyDetectedProviders(
+  installed: Partial<Record<AgentId, boolean>>,
+  opts: { onlyIfUninitialized?: boolean } = {},
+): boolean {
+  const current = loadSettings()
+  if (opts.onlyIfUninitialized && current.providersAutoDetected) {
+    return false
+  }
+  const anyInstalled = AGENTS.some((a) => Boolean(installed[a.id]))
+  if (!anyInstalled && opts.onlyIfUninitialized) {
+    return false
+  }
+  const nextEnabled: EnabledProviders = {
+    claude: Boolean(installed.claude),
+    agy: Boolean(installed.agy),
+    codex: Boolean(installed.codex),
+  }
+  saveSettings({
+    ...current,
+    enabledProviders: nextEnabled,
+    providersAutoDetected: true,
+  })
+  return true
+}
+
 export function useSettings(): [LemonSettings, (next: LemonSettings) => void] {
   const [settings, setSettings] = useState<LemonSettings>(() => loadSettings())
 
   useEffect(() => {
-    const sync = () => setSettings(loadSettings())
+    const sync = () => {
+      const next = loadSettings()
+      applyTheme(next.theme)
+      setSettings(next)
+    }
     listeners.add(sync)
     window.addEventListener('storage', sync)
     return () => {
@@ -417,4 +550,9 @@ export function useSettings(): [LemonSettings, (next: LemonSettings) => void] {
   }, [])
 
   return [settings, saveSettings]
+}
+
+export function useTheme(): ThemeMode {
+  const [settings] = useSettings()
+  return settings.theme
 }

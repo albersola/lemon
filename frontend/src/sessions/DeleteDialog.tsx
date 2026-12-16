@@ -5,17 +5,23 @@ import { Modal } from '../components/Modal'
 export function DeleteDialog({
   session,
   mode = 'archive',
+  initialWorktree = false,
+  initialForce = false,
+  initialError = null,
   onClose,
   onConfirm,
 }: {
   session: SessionInfo
   mode?: 'archive' | 'delete'
+  initialWorktree?: boolean
+  initialForce?: boolean
+  initialError?: string | null
   onClose: () => void
   onConfirm: (opts: { worktree: boolean; force: boolean }) => Promise<void>
 }) {
-  const [worktree, setWorktree] = useState(false)
-  const [force, setForce] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [worktree, setWorktree] = useState(initialWorktree)
+  const [force, setForce] = useState(initialForce)
+  const [error, setError] = useState<string | null>(initialError)
   const [busy, setBusy] = useState(false)
 
   const isArchive = mode === 'archive'

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type DiffBase, type SessionInfo } from '../lib/api'
-import { getAgentDef } from '../lib/settings'
 import { STATUS_LABEL } from '../lib/status'
 import { Changes, type ChangesState } from './Changes'
 import { ChatView } from './ChatView'
@@ -9,12 +8,11 @@ import { Terminal } from './Terminal'
 import { SessionUsageChip } from './SessionUsageChip'
 import { formatRelativeTime } from '../components/ArchivedView'
 
-type Tab = 'chat' | 'changes' | 'files' | 'shell'
+type PanelTab = 'changes' | 'files' | 'shell'
 
-const TABS: Tab[] = ['chat', 'changes', 'files', 'shell']
+const TABS: PanelTab[] = ['changes', 'files', 'shell']
 
-const TAB_SHORT: Record<Tab, string> = {
-  chat: 'Chat',
+const TAB_LABEL: Record<PanelTab, string> = {
   changes: 'Changes',
   files: 'Files',
   shell: 'Shell',
@@ -48,14 +46,6 @@ export function SessionView({
   onUnarchive,
   onDelete,
 }: Props) {
-  const agentDef = getAgentDef(session.agent)
-  const tabLabel = (t: Tab) => {
-    if (t === 'chat') return `${agentDef.label} Chat`
-    if (t === 'changes') return 'Changes'
-    if (t === 'files') return 'Files'
-    return 'Shell'
-  }
-
   const [compact, setCompact] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 960px)').matches : false,
   )
@@ -67,7 +57,7 @@ export function SessionView({
     return () => mq.removeEventListener('change', sync)
   }, [])
 
-  const [rightTab, setRightTab] = useState<Exclude<Tab, 'chat'> | null>(null)
+  const [rightTab, setRightTab] = useState<PanelTab | null>(null)
   const [rightExpanded, setRightExpanded] = useState(false)
   const [splitPct, setSplitPct] = useState<number>(loadSplitPct)
   const [resizing, setResizing] = useState(false)
@@ -80,26 +70,26 @@ export function SessionView({
   const bodyRef = useRef<HTMLDivElement>(null)
   const changes = useChanges(session)
 
+  const closePanel = useCallback(() => {
+    setRightTab(null)
+    setRightExpanded(false)
+  }, [])
+
   const openTab = useCallback(
-    (t: Tab) => {
+    (t: PanelTab) => {
       if (t === 'files') setFilesOpened(true)
       if (t === 'shell') setShellOpened(true)
       if (t === 'changes') changes.refresh()
 
-      if (t === 'chat') {
-        setRightTab(null)
-        setRightExpanded(false)
-        return
-      }
       setRightTab((cur) => {
-        if (!compact && cur === t) {
+        if (cur === t) {
           setRightExpanded(false)
           return null
         }
         return t
       })
     },
-    [compact, changes],
+    [changes],
   )
 
   const handleOpenFile = useCallback((path: string, line?: number, endLine?: number) => {
@@ -114,8 +104,7 @@ export function SessionView({
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === ']') {
         e.preventDefault()
         if (rightTab) {
-          setRightTab(null)
-          setRightExpanded(false)
+          closePanel()
         } else {
           openTab('changes')
         }
@@ -123,7 +112,7 @@ export function SessionView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [rightTab, openTab])
+  }, [rightTab, openTab, closePanel])
 
   function startResize(e: React.PointerEvent) {
     if (compact || rightExpanded || !bodyRef.current) return
@@ -157,7 +146,6 @@ export function SessionView({
   const showPrimary = compact ? rightTab === null : !(rightTab !== null && rightExpanded)
   const showRightDrawer = rightTab !== null
   const primaryActive = showPrimary
-  const activeTabForRail: Tab = rightTab ?? 'chat'
 
   return (
     <div className={`session-view ${resizing ? 'is-resizing' : ''}`}>
@@ -211,7 +199,7 @@ export function SessionView({
             <div className="right-panel-head">
               <div className="right-panel-title">
                 <TabIcon tab={rightTab} />
-                <span>{tabLabel(rightTab)}</span>
+                <span>{TAB_LABEL[rightTab]}</span>
                 {rightTab === 'changes' && changes.count > 0 && (
                   <span className="right-panel-badge">{changes.count}</span>
                 )}
@@ -230,15 +218,13 @@ export function SessionView({
                 )}
                 <button
                   type="button"
-                  className="right-panel-btn"
-                  title={compact ? `Back to ${tabLabel('chat')}` : 'Close panel (Alt+])'}
+                  className="right-panel-btn right-panel-close-btn"
+                  title="Close panel (Alt+])"
                   aria-label="Close panel"
-                  onClick={() => {
-                    setRightTab(null)
-                    setRightExpanded(false)
-                  }}
+                  onClick={closePanel}
                 >
-                  ×
+                  <CloseIcon />
+                  <span>Close</span>
                 </button>
               </div>
             </div>
@@ -278,19 +264,14 @@ export function SessionView({
         <nav className="right-sidenav" aria-label="Session panels">
           <div className="right-sidenav-tabs">
             {TABS.map((t) => {
-              const isPrimary = t === 'chat'
-              const isActive = compact
-                ? activeTabForRail === t
-                : isPrimary
-                  ? showPrimary
-                  : rightTab === t
+              const isActive = rightTab === t
               return (
                 <button
                   key={t}
                   type="button"
-                  className={`right-nav-btn ${isActive ? 'on' : ''} ${t === 'chat' ? 'accent-chat' : ''}`}
+                  className={`right-nav-btn ${isActive ? 'on' : ''}`}
                   onClick={() => openTab(t)}
-                  title={tabLabel(t)}
+                  title={isActive ? `Close ${TAB_LABEL[t]}` : TAB_LABEL[t]}
                   aria-pressed={isActive}
                 >
                   <span className="right-nav-icon">
@@ -299,10 +280,24 @@ export function SessionView({
                       <span className="right-nav-badge">{changes.count > 99 ? '99+' : changes.count}</span>
                     )}
                   </span>
-                  <span className="right-nav-lbl">{TAB_SHORT[t]}</span>
+                  <span className="right-nav-lbl">{TAB_LABEL[t]}</span>
                 </button>
               )
             })}
+            {rightTab !== null && (
+              <button
+                type="button"
+                className="right-nav-btn right-nav-close"
+                onClick={closePanel}
+                title="Close panel (Alt+])"
+                aria-label="Close panel"
+              >
+                <span className="right-nav-icon">
+                  <PanelRightCloseIcon />
+                </span>
+                <span className="right-nav-lbl">Close</span>
+              </button>
+            )}
           </div>
 
           <div className="right-sidenav-foot">
@@ -389,20 +384,8 @@ function SessionBanner({
   )
 }
 
-function TabIcon({ tab }: { tab: Tab }) {
+function TabIcon({ tab }: { tab: PanelTab }) {
   switch (tab) {
-    case 'chat':
-      return (
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path
-            d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3Z"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinejoin="round"
-          />
-          <path d="M19 3v3M20.5 4.5h-3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </svg>
-      )
     case 'changes':
       return (
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -430,6 +413,24 @@ function TabIcon({ tab }: { tab: Tab }) {
         </svg>
       )
   }
+}
+
+function CloseIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function PanelRightCloseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M15 4v16" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M9 10l2 2-2 2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
 }
 
 function SidebarExpandIcon() {

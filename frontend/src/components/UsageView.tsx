@@ -22,8 +22,9 @@ import {
 
 type Props = {
   tab: 'usage' | 'stats'
-  onTabChange: (tab: 'usage' | 'stats') => void
+  onTabChange?: (tab: 'usage' | 'stats') => void
   onSelectSession: (id: string) => void
+  embedded?: boolean
 }
 
 const RANGES: { id: StatsRange; label: string }[] = [
@@ -33,7 +34,7 @@ const RANGES: { id: StatsRange; label: string }[] = [
   { id: 'all', label: 'All' },
 ]
 
-export function UsageView({ tab, onTabChange, onSelectSession }: Props) {
+export function UsageView({ tab, onTabChange, onSelectSession, embedded = false }: Props) {
   const [now, setNow] = useState(() => Date.now())
   const [usageData, setUsageData] = useState<GlobalUsageResponse | null>(null)
   const [usageError, setUsageError] = useState<string | null>(null)
@@ -114,19 +115,19 @@ export function UsageView({ tab, onTabChange, onSelectSession }: Props) {
     }
   }
 
-  return (
-    <div className="usage-page">
-      <div className="usage-wrap">
-        <header className="settings-head usage-page-head">
-          <div>
-            <h2>{tab === 'usage' ? 'Usage' : 'Stats'}</h2>
-            <p className="muted">
-              {tab === 'usage'
-                ? 'Live 5h and weekly quotas across agents, plus active session context.'
-                : 'Aggregated token and conversation history across local agent transcripts.'}
-            </p>
-          </div>
-          <div className="usage-page-controls">
+  const content = (
+    <>
+      <header className="settings-section-head usage-page-head">
+        <div>
+          <h3>{tab === 'usage' ? 'Quotas' : 'Stats'}</h3>
+          <p className="muted">
+            {tab === 'usage'
+              ? 'Live 5h and weekly quotas across agents, plus active session context.'
+              : 'Aggregated token and conversation history across local agent transcripts.'}
+          </p>
+        </div>
+        <div className="usage-page-controls">
+          {!embedded && onTabChange && (
             <div className="segmented" role="tablist" aria-label="Usage section">
               <button
                 type="button"
@@ -147,35 +148,45 @@ export function UsageView({ tab, onTabChange, onSelectSession }: Props) {
                 Stats
               </button>
             </div>
-            <button
-              type="button"
-              className="usage-refresh"
-              onClick={handleRefresh}
-              disabled={refreshing || statsLoading}
-              title="Refresh data"
-            >
-              {refreshing || statsLoading ? 'Refreshing…' : '↻ Refresh'}
-            </button>
-          </div>
-        </header>
+          )}
+          <button
+            type="button"
+            className="usage-refresh"
+            onClick={handleRefresh}
+            disabled={refreshing || statsLoading}
+            title="Refresh data"
+          >
+            {refreshing || statsLoading ? 'Refreshing…' : '↻ Refresh'}
+          </button>
+        </div>
+      </header>
 
-        {tab === 'usage' ? (
-          <QuotasTab
-            data={usageData}
-            error={usageError}
-            now={now}
-            onSelectSession={onSelectSession}
-          />
-        ) : (
-          <StatsTab
-            range={range}
-            onRange={setRange}
-            data={statsData}
-            loading={statsLoading}
-            error={statsError}
-          />
-        )}
-      </div>
+      {tab === 'usage' ? (
+        <QuotasTab
+          data={usageData}
+          error={usageError}
+          now={now}
+          onSelectSession={onSelectSession}
+        />
+      ) : (
+        <StatsTab
+          range={range}
+          onRange={setRange}
+          data={statsData}
+          loading={statsLoading}
+          error={statsError}
+        />
+      )}
+    </>
+  )
+
+  if (embedded) {
+    return <div className="usage-embedded">{content}</div>
+  }
+
+  return (
+    <div className="usage-page">
+      <div className="usage-wrap">{content}</div>
     </div>
   )
 }

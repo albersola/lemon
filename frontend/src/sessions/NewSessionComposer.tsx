@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, type SessionInfo, type SlashCommand } from '../lib/api'
 import {
+  DEFAULT_EFFORT,
   getAgentDef,
+  getEffortLevels,
   getVisibleModels,
+  isProviderEnabled,
   resolveAgentSelection,
   resolveEffort,
   resolveMode,
@@ -50,12 +53,17 @@ export function NewSessionComposer({
   )
   const [prompt, setPrompt] = useState('')
   const [commands, setCommands] = useState<SlashCommand[]>([])
-  const [agent, setAgent] = useState<AgentId>(settings.defaultAgent)
-  const [modelId, setModelId] = useState<string>(settings.defaultModel)
-  const [effort, setEffort] = useState<EffortSelection>(settings.defaultEffort)
+  const [selectedAgent, setAgent] = useState<AgentId>(settings.defaultAgent)
+  const [selectedModelId, setModelId] = useState<string>(settings.defaultModel)
+  const [selectedEffort, setEffort] = useState<EffortSelection>(settings.defaultEffort)
   const [modeOverrides, setModeOverrides] = useState<Partial<Record<AgentId, string>>>({})
   const [useWorktree, setUseWorktree] = useState<boolean>(settings.defaultWorktree)
 
+  const agentFallback =
+    !isProviderEnabled(selectedAgent, settings) && isProviderEnabled(settings.defaultAgent, settings)
+  const agent: AgentId = agentFallback ? settings.defaultAgent : selectedAgent
+  const modelId: string = agentFallback ? settings.defaultModel : selectedModelId
+  const effort: EffortSelection = agentFallback ? settings.defaultEffort : selectedEffort
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -104,7 +112,11 @@ export function NewSessionComposer({
     () => visibleModels.find((m) => m.id === modelId) ?? visibleModels[0],
     [visibleModels, modelId],
   )
-  const activeEffort: EffortSelection = activeModel?.id === modelId ? effort : 'default'
+  const activeEffort: EffortSelection = resolveEffort(
+    agentDef,
+    activeModel,
+    activeModel?.id === modelId ? effort : DEFAULT_EFFORT,
+  )
   const mode = useMemo(
     () => resolveMode(agentDef, modeOverrides[agent] ?? settings.defaultModes[agent]),
     [agentDef, agent, modeOverrides, settings.defaultModes],
@@ -247,12 +259,11 @@ export function NewSessionComposer({
     setBusy(true)
     setError(null)
     try {
-      const effectiveEffortVal =
-        activeEffort === 'default' ? (activeModel?.defaultVariant ?? 'default') : activeEffort
+      const hasEffort = getEffortLevels(agentDef, activeModel).length > 0
       const s = await api.createSession({
         agent,
         chat_model: activeModel?.id,
-        chat_effort: effectiveEffortVal,
+        chat_effort: hasEffort ? activeEffort : undefined,
         chat_mode: mode.id,
         project: project?.path,
         auto_worktree: effectiveWorktree,
@@ -332,6 +343,7 @@ export function NewSessionComposer({
           modelId={activeModel?.id ?? modelId}
           activeEffort={activeEffort}
           hiddenModels={settings.hiddenModels}
+          enabledProviders={settings.enabledProviders}
           modeId={mode.id}
           canWorktree={canWorktree}
           effectiveWorktree={effectiveWorktree}

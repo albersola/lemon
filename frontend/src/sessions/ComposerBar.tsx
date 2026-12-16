@@ -7,6 +7,7 @@ import {
   type LemonSettings,
 } from '../lib/settings'
 import { AgentModelPicker } from '../components/AgentModelPicker'
+import { PermissionModePicker } from '../components/PermissionModePicker'
 import { ProjectPicker, type SelectedProject } from './ProjectPicker'
 
 type Props = {
@@ -20,6 +21,7 @@ type Props = {
   modelId: string
   activeEffort: EffortSelection
   hiddenModels: LemonSettings['hiddenModels']
+  enabledProviders?: LemonSettings['enabledProviders']
   modeId: string
   canWorktree: boolean
   effectiveWorktree: boolean
@@ -47,6 +49,7 @@ export const ComposerBar = memo(function ComposerBar({
   modelId,
   activeEffort,
   hiddenModels,
+  enabledProviders,
   modeId,
   canWorktree,
   effectiveWorktree,
@@ -62,8 +65,6 @@ export const ComposerBar = memo(function ComposerBar({
   onToggleWorktree,
   onReturnFocus,
 }: Props) {
-  const isUnrestricted = modeId === 'unrestricted'
-
   return (
     <div className="composer-bar">
       <div className="composer-pills">
@@ -85,8 +86,8 @@ export const ComposerBar = memo(function ComposerBar({
           modelId={modelId}
           effort={activeEffort}
           hiddenModels={hiddenModels}
+          enabledProviders={enabledProviders}
           allowAgentSwitch
-          showDefaultEffort
           direction="auto"
           disabled={busy}
           onSelectAgent={onSelectAgent}
@@ -96,24 +97,15 @@ export const ComposerBar = memo(function ComposerBar({
         />
 
         {agentDef.modes.length > 0 && (
-          <label
-            className={`composer-select ${isUnrestricted ? 'warn' : ''}`}
-            title="Permission mode"
-          >
-            <ShieldIcon />
-            <select
-              aria-label="Mode"
-              value={modeId}
-              onChange={(e) => onSelectMode(e.target.value)}
-              disabled={busy}
-            >
-              {agentDef.modes.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <PermissionModePicker
+            modes={agentDef.modes}
+            value={modeId}
+            direction="auto"
+            size="sm"
+            disabled={busy}
+            onChange={onSelectMode}
+            onReturnFocus={onReturnFocus}
+          />
         )}
 
         <button
@@ -157,19 +149,6 @@ export const ComposerBar = memo(function ComposerBar({
     </div>
   )
 })
-
-function ShieldIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3Z"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
-}
 
 function BranchIcon() {
   return (
