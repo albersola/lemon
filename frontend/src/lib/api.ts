@@ -287,6 +287,33 @@ export type FileDiff = { path: string; diff: string | null; binary: boolean; too
 
 export type Health = { version: string; running: number }
 
+export type ProviderInfo = {
+  id: AgentKind
+  installed: boolean
+  path: string | null
+  install_method: string | null
+  version: string | null
+  raw_version: string | null
+  latest_version: string | null
+  update_available: boolean
+  busy: boolean
+  error: string | null
+  checked_at: number | null
+}
+
+export type ProvidersResponse = {
+  providers: ProviderInfo[]
+  updates_available: number
+  checked_at: number | null
+}
+
+export type ProviderActionResponse = {
+  provider: ProviderInfo
+  action: string
+  previous_version: string | null
+  output: string
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -326,6 +353,12 @@ export const api = {
     request<{ settings: Record<string, unknown> | null; updated_at: number | null }>('PUT', '/api/settings', {
       settings,
     }),
+  providers: (refresh = false) =>
+    request<ProvidersResponse>('GET', `/api/providers${refresh ? '?refresh=true' : ''}`),
+  installProvider: (agent: AgentKind) =>
+    request<ProviderActionResponse>('POST', `/api/providers/${agent}/install`),
+  updateProvider: (agent: AgentKind) =>
+    request<ProviderActionResponse>('POST', `/api/providers/${agent}/update`),
   projects: () => request<ProjectsResponse>('GET', '/api/projects'),
   createProject: (req: { name: string; root?: string; git_init?: boolean }) =>
     request<Project>('POST', '/api/projects', req),

@@ -10,6 +10,7 @@ import { SettingsView } from './components/SettingsView'
 import { Sidebar } from './components/Sidebar'
 import { useSessions, type Alert } from './hooks/useSessions'
 import { prefetchProjects } from './hooks/useProjects'
+import { prefetchProviders } from './hooks/useProviders'
 import { hydrateSettingsFromServer, loadSettings } from './lib/settings'
 
 type Auth = 'checking' | 'login' | 'ready'
@@ -177,6 +178,7 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
   useEffect(() => {
     prefetchProjects()
     hydrateSettingsFromServer()
+    prefetchProviders()
   }, [])
 
   useEffect(() => {

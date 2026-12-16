@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { AgentModelPicker } from './AgentModelPicker'
 import { PermissionModeSegmented } from './PermissionModePicker'
+import { ProvidersSettingsSection } from './ProvidersSettingsSection'
 import { UsageView } from './UsageView'
+import { useProviderUpdates } from '../hooks/useProviders'
 import {
   AGENTS,
   DEFAULT_EFFORT,
@@ -9,7 +11,9 @@ import {
   NAMING_MODELS,
   getAgentDef,
   getEffortLevels,
+  getEnabledAgents,
   getVisibleModels,
+  isProviderEnabled,
   resolveAgentSelection,
   resolveEffort,
   resolveMode,
@@ -23,6 +27,7 @@ import {
 export type SettingsSection =
   | 'appearance'
   | 'sessions'
+  | 'providers'
   | 'permissions'
   | 'naming'
   | 'models'
@@ -63,6 +68,12 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   {
     title: 'Agents',
     items: [
+      {
+        id: 'providers',
+        label: 'Providers',
+        description: 'Detect installed CLIs, choose which providers are enabled, and install or update them.',
+        icon: <ProvidersIcon />,
+      },
       {
         id: 'permissions',
         label: 'Permissions',
@@ -113,6 +124,7 @@ type Props = {
 
 export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSession }: Props) {
   const [settings, setSettings] = useSettings()
+  const providerUpdates = useProviderUpdates()
   const [settingsTab, setSettingsTab] = useState<Exclude<SettingsSection, 'usage' | 'stats'>>('appearance')
 
   const section: SettingsSection =
@@ -128,6 +140,11 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
   }
 
   const activeNav = ALL_NAV_ITEMS.find((item) => item.id === section) ?? ALL_NAV_ITEMS[0]
+  const enabledAgents = getEnabledAgents(settings)
+  const activeAgents = enabledAgents.length > 0 ? enabledAgents : AGENTS
+  const activeNamingAgents = NAMING_AGENTS.filter(
+    (a) => enabledAgents.length === 0 || isProviderEnabled(a.id, settings),
+  )
   const namingModels = NAMING_MODELS[settings.naming.agent]
   const defaultAgentDef = getAgentDef(settings.defaultAgent)
   const defaultAgentModels = getVisibleModels(defaultAgentDef, settings)
@@ -202,6 +219,7 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
 
   const navBadge = (id: SettingsSection): string | null => {
     if (id === 'appearance') return settings.theme === 'light' ? 'Light' : 'Dark'
+    if (id === 'providers' && providerUpdates.updatesCount > 0) return String(providerUpdates.updatesCount)
     if (id === 'naming') return settings.naming.enabled ? 'On' : 'Off'
     return null
   }
@@ -234,6 +252,7 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
               {group.items.map((item) => {
                 const active = item.id === section
                 const badge = navBadge(item.id)
+                const isUpdateBadge = item.id === 'providers' && providerUpdates.updatesCount > 0
                 return (
                   <button
                     key={item.id}
@@ -245,7 +264,11 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                   >
                     <span className="settings-nav-icon">{item.icon}</span>
                     <span className="settings-nav-label">{item.label}</span>
-                    {badge && <span className="settings-nav-badge">{badge}</span>}
+                    {badge && (
+                      <span className={`settings-nav-badge ${isUpdateBadge ? 'accent' : ''}`}>
+                        {badge}
+                      </span>
+                    )}
                   </button>
                 )
               })}
@@ -379,6 +402,7 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                           modelId={settings.defaultModel}
                           effort={resolvedDefaultEffort}
                           hiddenModels={settings.hiddenModels}
+                          enabledProviders={settings.enabledProviders}
                           allowAgentSwitch
                           direction="auto"
                           onSelectAgent={setDefaultAgent}
@@ -463,6 +487,8 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                 </>
               )}
 
+              {section === 'providers' && <ProvidersSettingsSection />}
+
               {section === 'permissions' && (
                 <section className="settings-card">
                   <div className="settings-card-head">
@@ -473,7 +499,7 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                   </div>
 
                   <div className="settings-fields">
-                    {AGENTS.map((a) => {
+                    {activeAgents.map((a) => {
                       const currentMode = resolveMode(a, settings.defaultModes[a.id])
                       return (
                         <div key={a.id} className="setting-row">
@@ -533,7 +559,7 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                         <span className="muted">Which installed CLI generates names</span>
                       </div>
                       <div className="segmented">
-                        {NAMING_AGENTS.map((a) => (
+                        {activeNamingAgents.map((a) => (
                           <button
                             key={a.id}
                             type="button"
@@ -622,7 +648,7 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                   </div>
 
                   <div className="settings-fields">
-                    {AGENTS.filter((agent) => agent.models.length > 0).map((agent) => {
+                    {activeAgents.filter((agent) => agent.models.length > 0).map((agent) => {
                       const visibleModels = getVisibleModels(agent, settings)
                       return (
                         <div key={agent.id} className="settings-model-section">
@@ -690,6 +716,21 @@ function SessionsIcon() {
       <path d="M4 7h16M4 12h16M4 17h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
       <circle cx="9" cy="7" r="2" fill="currentColor" />
       <circle cx="15" cy="12" r="2" fill="currentColor" />
+    </svg>
+  )
+}
+
+function ProvidersIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M5 7l4 4-4 4M11 15h8"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <rect x="2.5" y="4" width="19" height="16" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
     </svg>
   )
 }

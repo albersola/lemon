@@ -3,6 +3,8 @@ import type { SessionInfo } from '../lib/api'
 import { getAgentDef } from '../lib/settings'
 import { STATUS_LABEL } from '../lib/status'
 import type { Alert } from '../hooks/useSessions'
+import { useProviderUpdates } from '../hooks/useProviders'
+import { ProviderUpdateDot } from './ProviderUpdateBadge'
 
 type Props = {
   sessions: SessionInfo[]
@@ -31,6 +33,7 @@ type Props = {
 
 export function Sidebar(p: Props) {
   const [editing, setEditing] = useState<string | null>(null)
+  const providerUpdates = useProviderUpdates()
 
   return (
     <>
@@ -173,10 +176,11 @@ export function Sidebar(p: Props) {
           type="button"
           className="sidebar-icon-btn"
           onClick={p.onSettings}
-          title="Settings"
-          aria-label="Settings"
+          title={providerUpdates.tooltip ? `Settings — ${providerUpdates.tooltip}` : 'Settings'}
+          aria-label={providerUpdates.tooltip ? `Settings (${providerUpdates.tooltip})` : 'Settings'}
         >
           <GearIcon />
+          <ProviderUpdateDot />
         </button>
       </footer>
     </aside>

@@ -5,6 +5,7 @@ import {
   getAgentDef,
   getEffortLevels,
   getVisibleModels,
+  isProviderEnabled,
   resolveAgentSelection,
   resolveEffort,
   resolveMode,
@@ -52,14 +53,20 @@ export function NewSessionComposer({
     startingProject(from),
   )
   const [prompt, setPrompt] = useState('')
-  const [agent, setAgent] = useState<AgentId>(settings.defaultAgent)
-  const [modelId, setModelId] = useState<string>(settings.defaultModel)
-  const [effort, setEffort] = useState<EffortSelection>(settings.defaultEffort)
+  const [selectedAgent, setAgent] = useState<AgentId>(settings.defaultAgent)
+  const [selectedModelId, setModelId] = useState<string>(settings.defaultModel)
+  const [selectedEffort, setEffort] = useState<EffortSelection>(settings.defaultEffort)
   const [modeOverrides, setModeOverrides] = useState<Partial<Record<AgentId, string>>>({})
   const [useWorktree, setUseWorktree] = useState<boolean>(settings.defaultWorktree)
 
   const [manualBranch, setManualBranch] = useState('')
   const [manualName, setManualName] = useState('')
+
+  const agentFallback =
+    !isProviderEnabled(selectedAgent, settings) && isProviderEnabled(settings.defaultAgent, settings)
+  const agent: AgentId = agentFallback ? settings.defaultAgent : selectedAgent
+  const modelId: string = agentFallback ? settings.defaultModel : selectedModelId
+  const effort: EffortSelection = agentFallback ? settings.defaultEffort : selectedEffort
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -324,6 +331,7 @@ export function NewSessionComposer({
           modelId={activeModel?.id ?? modelId}
           activeEffort={activeEffort}
           hiddenModels={settings.hiddenModels}
+          enabledProviders={settings.enabledProviders}
           modeId={mode.id}
           canWorktree={canWorktree}
           effectiveWorktree={effectiveWorktree}

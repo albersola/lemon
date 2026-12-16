@@ -22,6 +22,7 @@ type Props = {
   modelId: string
   activeEffort: EffortSelection
   hiddenModels: LemonSettings['hiddenModels']
+  enabledProviders?: LemonSettings['enabledProviders']
   modeId: string
   canWorktree: boolean
   effectiveWorktree: boolean
@@ -51,6 +52,7 @@ export const ComposerBar = memo(function ComposerBar({
   modelId,
   activeEffort,
   hiddenModels,
+  enabledProviders,
   modeId,
   canWorktree,
   effectiveWorktree,
@@ -88,6 +90,7 @@ export const ComposerBar = memo(function ComposerBar({
           modelId={modelId}
           effort={activeEffort}
           hiddenModels={hiddenModels}
+          enabledProviders={enabledProviders}
           allowAgentSwitch
           direction="auto"
           disabled={busy}
