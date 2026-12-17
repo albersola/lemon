@@ -8,6 +8,7 @@ import { SessionView } from './sessions/SessionView'
 import { ArchivedView } from './components/ArchivedView'
 import { SettingsView } from './components/SettingsView'
 import { Sidebar } from './components/Sidebar'
+import { LemonIcon } from './components/LemonIcon'
 import { useSessions, type Alert } from './hooks/useSessions'
 import { prefetchProjects } from './hooks/useProjects'
 import { prefetchProviders } from './hooks/useProviders'
@@ -78,7 +79,11 @@ const ALERT_TEXT: Record<Alert, string> = {
 function notify(s: SessionInfo, alert: Alert) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return
   const body = `${s.agent} — ${ALERT_TEXT[alert]}`
-  const n = new Notification(`lemon: ${s.name} ${ALERT_TEXT[alert]}`, { body, tag: `${s.id}-${alert}` })
+  const n = new Notification(`lemon: ${s.name} ${ALERT_TEXT[alert]}`, {
+    body,
+    icon: '/favicon.svg',
+    tag: `${s.id}-${alert}`,
+  })
   n.onclick = () => {
     window.focus()
     n.close()
@@ -376,6 +381,7 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
             title="Toggle sidebar (Alt+[)"
           >
             <SidebarExpandIcon />
+            <LemonIcon size={16} className="brand-icon" />
             <span className="floating-sidebar-lbl">lemon</span>
           </button>
         )}

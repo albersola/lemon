@@ -828,6 +828,17 @@ button.danger:hover:not(:disabled) {
   font-size: 22px;
 }
 
+.login-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
 .auth-setup {
   width: min(460px, calc(100vw - 32px));
 }
@@ -2365,7 +2376,14 @@ pre.code.wrap {
 }
 
 .sidebar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   cursor: pointer;
+}
+
+.sidebar-brand .offline {
+  margin-left: 1px;
 }
 
 .sidebar-brand:hover {
@@ -2394,6 +2412,12 @@ pre.code.wrap {
 .composer-hero {
   text-align: center;
   margin-bottom: 20px;
+}
+
+.composer-hero-icon {
+  display: block;
+  margin: 0 auto 14px;
+  filter: drop-shadow(0 8px 20px rgb(0 0 0 / 22%));
 }
 
 .composer-hero h2 {

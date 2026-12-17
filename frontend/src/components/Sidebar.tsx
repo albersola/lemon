@@ -5,6 +5,7 @@ import { STATUS_LABEL } from '../lib/status'
 import type { Alert } from '../hooks/useSessions'
 import { useProviderUpdates } from '../hooks/useProviders'
 import { ProviderUpdateDot } from './ProviderUpdateBadge'
+import { LemonIcon } from './LemonIcon'
 import { LemonUpdateBanner } from './LemonUpdate'
 
 type Props = {
@@ -52,7 +53,8 @@ export function Sidebar(p: Props) {
               <SidebarCollapseIcon />
             </button>
             <h1 className="sidebar-brand" onClick={p.onHome} title="New session page">
-              lemon
+              <LemonIcon size={20} className="brand-icon" />
+              <span>lemon</span>
               {!p.connected && (
                 <span className="offline" title="Reconnecting to the server…">
                   offline

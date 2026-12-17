@@ -16,6 +16,7 @@ import {
 } from '../lib/settings'
 import { markProjectUsed, useProjects } from '../hooks/useProjects'
 import { SlashCommandMenu } from '../components/SlashCommandMenu'
+import { LemonIcon } from '../components/LemonIcon'
 import { useSlashMenu } from '../hooks/useSlashMenu'
 import { ComposerBar } from './ComposerBar'
 import type { SelectedProject } from './ProjectPicker'
@@ -329,6 +330,7 @@ export function NewSessionComposer({
     <div className={`composer-shell composer-${variant}`}>
       {variant === 'page' && (
         <div className="composer-hero">
+          <LemonIcon size={44} className="composer-hero-icon" />
           <h2>What do you want to work on?</h2>
           <p className="muted">Pick an agent and optional project to start a new session.</p>
         </div>

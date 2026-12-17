@@ -1,6 +1,8 @@
 <div align="center">
 
-<h1>🍋 Lemon</h1>
+<img src="frontend/public/favicon.svg" alt="Lemon" width="72" height="72" />
+
+<h1>Lemon</h1>
 
 <p><b>Your coding agents run in a VM. You work in the browser.</b></p>
 
@@ -67,7 +69,7 @@ curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.s
 - **Projectless chats.** Start a quick chat in its own scratch workspace, with no repo needed.
 - **Diffs, files, and a terminal** right next to the chat, attached to the session's workspace.
 - **Agent manager.** Detect, install, and update agent CLIs from Settings.
-- **Usage tracking.** See quotas and token usage across sessions.
+- **Local stats.** Check your agents' quotas and token stats across sessions.
 - **Auto-named sessions**, plus light and dark themes.
 
 ## Configuration

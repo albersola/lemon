@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { api } from '../lib/api'
+import { LemonIcon } from './LemonIcon'
 
 export function Login({ onLogin }: { onLogin: () => void }) {
   const [token, setToken] = useState('')
@@ -24,7 +25,10 @@ export function Login({ onLogin }: { onLogin: () => void }) {
   return (
     <div className="login">
       <form onSubmit={submit} className="login-box">
-        <h1>lemon</h1>
+        <h1 className="login-brand">
+          <LemonIcon size={28} className="brand-icon" />
+          <span>lemon</span>
+        </h1>
         <input
           type="password"
           autoFocus
@@ -60,7 +64,10 @@ export function AuthSetup({ onRecheck }: { onRecheck: () => Promise<void> }) {
   return (
     <div className="login">
       <div className="login-box auth-setup">
-        <h1>lemon</h1>
+        <h1 className="login-brand">
+          <LemonIcon size={28} className="brand-icon" />
+          <span>lemon</span>
+        </h1>
         <p className="auth-setup-title">Access token not configured</p>
         <p className="auth-setup-text">
           Lemon can run commands on this machine, so its API stays locked until <code>LEMON_TOKEN</code> is
