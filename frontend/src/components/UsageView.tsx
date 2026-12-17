@@ -362,7 +362,7 @@ function SessionUsageRow({
           {ctx?.model && <span className="tag">{ctx.model}</span>}
         </div>
         <div className="usage-session-meta muted">
-          {[s.project, s.branch].filter(Boolean).join(' · ') || STATUS_LABEL[s.status]}
+          {[s.project ?? 'No project', s.branch].filter(Boolean).join(' · ')}
         </div>
       </div>
       <div className="usage-session-ctx">
@@ -404,6 +404,23 @@ function SessionUsageRow({
   )
 }
 
+function tokenBreakdownTitle(t: {
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_creation_tokens: number
+}): string {
+  const parts = [
+    `In: ${fmtNum(t.input_tokens)}`,
+    `Out: ${fmtNum(t.output_tokens)}`,
+    `Cache read: ${fmtNum(t.cache_read_tokens)}`,
+  ]
+  if (t.cache_creation_tokens > 0) {
+    parts.push(`Cache write: ${fmtNum(t.cache_creation_tokens)}`)
+  }
+  return parts.join(' · ')
+}
+
 function StatsTab({
   range,
   onRange,
@@ -420,10 +437,21 @@ function StatsTab({
   const [hoveredDay, setHoveredDay] = useState<DayStats | null>(null)
 
   const totals = data?.totals
+  const totalCacheTokens = totals ? totals.cache_read_tokens + totals.cache_creation_tokens : 0
   const maxAgentTokens = Math.max(1, ...(data?.by_agent.map((a) => a.totals.total_tokens) ?? [1]))
   const maxModelTokens = Math.max(1, ...(data?.by_model.map((m) => m.totals.total_tokens) ?? [1]))
   const maxProjectTokens = Math.max(1, ...(data?.by_project.map((p) => p.totals.total_tokens) ?? [1]))
   const maxDayTokens = Math.max(1, ...(data?.by_day.map((d) => d.total_tokens) ?? [1]))
+  const hoveredAgents = hoveredDay
+    ? (['claude', 'codex', 'agy'] as const).filter((a) => hoveredDay.by_agent[a] > 0)
+    : []
+  const hoveredCacheDenom = hoveredDay
+    ? hoveredDay.input_tokens + hoveredDay.cache_read_tokens + hoveredDay.cache_creation_tokens
+    : 0
+  const hoveredCacheHit =
+    hoveredDay && hoveredCacheDenom > 0
+      ? (hoveredDay.cache_read_tokens / hoveredCacheDenom) * 100
+      : null
 
   return (
     <>
@@ -451,11 +479,12 @@ function StatsTab({
       {data && totals && (
         <>
           <section className="stats-kpis">
-            <div className="stats-kpi">
+            <div className="stats-kpi" title={tokenBreakdownTitle(totals)}>
               <span className="stats-kpi-label">Total tokens</span>
               <strong className="stats-kpi-val">{formatTokens(totals.total_tokens)}</strong>
               <span className="stats-kpi-sub muted">
-                {formatTokens(totals.input_tokens)} in · {formatTokens(totals.output_tokens)} out
+                {formatTokens(totals.input_tokens)} in · {formatTokens(totals.output_tokens)} out ·{' '}
+                {formatTokens(totalCacheTokens)} cache
               </span>
             </div>
             <div className="stats-kpi">
@@ -465,11 +494,13 @@ function StatsTab({
                 {fmtNum(totals.sessions)} {totals.sessions === 1 ? 'transcript' : 'transcripts'}
               </span>
             </div>
-            <div className="stats-kpi">
+            <div className="stats-kpi" title={tokenBreakdownTitle(totals)}>
               <span className="stats-kpi-label">Cache hit</span>
               <strong className="stats-kpi-val">{formatPct(totals.cache_hit_ratio * 100)}</strong>
               <span className="stats-kpi-sub muted">
-                {formatTokens(totals.cache_read_tokens)} cached read
+                {totals.cache_creation_tokens > 0
+                  ? `${formatTokens(totals.cache_read_tokens)} read · ${formatTokens(totals.cache_creation_tokens)} write`
+                  : `${formatTokens(totals.cache_read_tokens)} cached read`}
               </span>
             </div>
             <div className="stats-kpi">
@@ -483,20 +514,7 @@ function StatsTab({
 
           <section className="stats-card">
             <div className="stats-card-head">
-              <div>
-                <h3>Daily activity</h3>
-                <p className="muted stats-chart-caption">
-                  {hoveredDay ? (
-                    <>
-                      <strong>{hoveredDay.day}</strong> · {formatTokens(hoveredDay.total_tokens)} tokens ·{' '}
-                      {fmtNum(hoveredDay.messages)} turns · {fmtNum(hoveredDay.sessions)}{' '}
-                      {hoveredDay.sessions === 1 ? 'transcript' : 'transcripts'}
-                    </>
-                  ) : (
-                    'Hover a bar to inspect daily token volume by agent.'
-                  )}
-                </p>
-              </div>
+              <h3>Daily activity</h3>
               <div className="stats-legend">
                 {(['claude', 'codex', 'agy'] as const).map((a) => (
                   <span key={a} className="stats-legend-item">
@@ -510,60 +528,120 @@ function StatsTab({
             {data.by_day.length === 0 || totals.total_tokens === 0 ? (
               <p className="muted stats-empty-inline">No transcript activity in this range.</p>
             ) : (
-              <div
-                className="stats-chart"
-                onMouseLeave={() => setHoveredDay(null)}
-              >
-                {data.by_day.map((d, idx) => {
-                  const totalH = (d.total_tokens / maxDayTokens) * 100
-                  const claudeH = d.total_tokens > 0 ? (d.by_agent.claude / d.total_tokens) * 100 : 0
-                  const codexH = d.total_tokens > 0 ? (d.by_agent.codex / d.total_tokens) * 100 : 0
-                  const agyH = d.total_tokens > 0 ? (d.by_agent.agy / d.total_tokens) * 100 : 0
-                  const showLabel =
-                    data.by_day.length <= 10 ||
-                    idx === 0 ||
-                    idx === data.by_day.length - 1 ||
-                    idx % Math.ceil(data.by_day.length / 7) === 0
-                  return (
-                    <div
-                      key={d.day}
-                      className={`stats-bar-col ${hoveredDay?.day === d.day ? 'hovered' : ''}`}
-                      onMouseEnter={() => setHoveredDay(d)}
-                    >
-                      <div className="stats-bar-track">
-                        {d.total_tokens > 0 && (
-                          <div
-                            className="stats-bar-stack"
-                            style={{ height: `${Math.max(3, totalH)}%` }}
-                          >
-                            {agyH > 0 && (
-                              <span
-                                className="stats-bar-seg"
-                                style={{ height: `${agyH}%`, background: AGENT_COLOR.agy }}
-                              />
-                            )}
-                            {codexH > 0 && (
-                              <span
-                                className="stats-bar-seg"
-                                style={{ height: `${codexH}%`, background: AGENT_COLOR.codex }}
-                              />
-                            )}
-                            {claudeH > 0 && (
-                              <span
-                                className="stats-bar-seg"
-                                style={{ height: `${claudeH}%`, background: AGENT_COLOR.claude }}
-                              />
-                            )}
-                          </div>
-                        )}
-                      </div>
-                      <span className="stats-bar-lbl">
-                        {showLabel ? d.day.slice(5) : ''}
+              <>
+                {hoveredDay ? (
+                  <div className="stats-day-detail" title={tokenBreakdownTitle(hoveredDay)}>
+                    <div className="stats-day-detail-top">
+                      <span className="stats-day-detail-main muted">
+                        <strong>{hoveredDay.day}</strong> · <strong>{formatTokens(hoveredDay.total_tokens)}</strong> tokens ·{' '}
+                        {fmtNum(hoveredDay.messages)} {hoveredDay.messages === 1 ? 'turn' : 'turns'} ·{' '}
+                        {fmtNum(hoveredDay.sessions)}{' '}
+                        {hoveredDay.sessions === 1 ? 'transcript' : 'transcripts'}
                       </span>
+                      {hoveredAgents.length > 0 && (
+                        <span className="stats-day-agents">
+                          {hoveredAgents.map((a) => (
+                            <span key={a} className="stats-day-agent" title={`${AGENT_LABEL[a]}: ${fmtNum(hoveredDay.by_agent[a])}`}>
+                              <span className="agent-dot" style={{ background: AGENT_COLOR[a] }} />
+                              {formatTokens(hoveredDay.by_agent[a])}
+                            </span>
+                          ))}
+                        </span>
+                      )}
                     </div>
-                  )
-                })}
-              </div>
+                    <div className="stats-day-breakdown">
+                      <span className="stats-day-metric">
+                        <span className="muted">In</span>
+                        <strong>{formatTokens(hoveredDay.input_tokens)}</strong>
+                      </span>
+                      <span className="stats-day-metric">
+                        <span className="muted">Out</span>
+                        <strong>{formatTokens(hoveredDay.output_tokens)}</strong>
+                      </span>
+                      <span className="stats-day-metric">
+                        <span className="muted">Cache read</span>
+                        <strong>{formatTokens(hoveredDay.cache_read_tokens)}</strong>
+                      </span>
+                      {hoveredDay.cache_creation_tokens > 0 && (
+                        <span className="stats-day-metric">
+                          <span className="muted">Cache write</span>
+                          <strong>{formatTokens(hoveredDay.cache_creation_tokens)}</strong>
+                        </span>
+                      )}
+                      {hoveredCacheHit !== null && (
+                        <span className="stats-day-metric">
+                          <span className="muted">Cache hit</span>
+                          <strong>{formatPct(hoveredCacheHit)}</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="stats-day-detail empty">
+                    <span className="muted">
+                      Hover a bar to inspect daily tokens (in, out, cache) and agents.
+                    </span>
+                  </div>
+                )}
+
+                <div
+                  className="stats-chart"
+                  onMouseLeave={() => setHoveredDay(null)}
+                >
+                  {data.by_day.map((d, idx) => {
+                    const totalH = (d.total_tokens / maxDayTokens) * 100
+                    const claudeH = d.total_tokens > 0 ? (d.by_agent.claude / d.total_tokens) * 100 : 0
+                    const codexH = d.total_tokens > 0 ? (d.by_agent.codex / d.total_tokens) * 100 : 0
+                    const agyH = d.total_tokens > 0 ? (d.by_agent.agy / d.total_tokens) * 100 : 0
+                    const showLabel =
+                      data.by_day.length <= 10 ||
+                      idx === 0 ||
+                      idx === data.by_day.length - 1 ||
+                      idx % Math.ceil(data.by_day.length / 7) === 0
+                    return (
+                      <div
+                        key={d.day}
+                        className={`stats-bar-col ${hoveredDay?.day === d.day ? 'hovered' : ''}`}
+                        tabIndex={0}
+                        onMouseEnter={() => setHoveredDay(d)}
+                        onFocus={() => setHoveredDay(d)}
+                        onClick={() => setHoveredDay(d)}
+                      >
+                        <div className="stats-bar-track">
+                          {d.total_tokens > 0 && (
+                            <div
+                              className="stats-bar-stack"
+                              style={{ height: `${Math.max(3, totalH)}%` }}
+                            >
+                              {agyH > 0 && (
+                                <span
+                                  className="stats-bar-seg"
+                                  style={{ height: `${agyH}%`, background: AGENT_COLOR.agy }}
+                                />
+                              )}
+                              {codexH > 0 && (
+                                <span
+                                  className="stats-bar-seg"
+                                  style={{ height: `${codexH}%`, background: AGENT_COLOR.codex }}
+                                />
+                              )}
+                              {claudeH > 0 && (
+                                <span
+                                  className="stats-bar-seg"
+                                  style={{ height: `${claudeH}%`, background: AGENT_COLOR.claude }}
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <span className="stats-bar-lbl">
+                          {showLabel ? d.day.slice(5) : ''}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </>
             )}
           </section>
 
@@ -580,7 +658,7 @@ function StatsTab({
                           <span className="agent-dot" style={{ background: AGENT_COLOR[a.agent] }} />
                           {AGENT_LABEL[a.agent]}
                         </span>
-                        <span className="stats-row-val">
+                        <span className="stats-row-val" title={tokenBreakdownTitle(a.totals)}>
                           {formatTokens(a.totals.total_tokens)}
                           <span className="muted"> · {fmtNum(a.totals.messages)} turns</span>
                         </span>
@@ -617,7 +695,7 @@ function StatsTab({
                             <span className="agent-dot" style={{ background: AGENT_COLOR[m.agent] }} />
                             <span className="stats-ellipsis">{m.model}</span>
                           </span>
-                          <span className="stats-row-val">
+                          <span className="stats-row-val" title={tokenBreakdownTitle(m.totals)}>
                             {formatTokens(m.totals.total_tokens)}
                             <span className="muted"> · {fmtNum(m.totals.messages)}</span>
                           </span>
@@ -655,7 +733,7 @@ function StatsTab({
                           <span className="stats-ellipsis">{p.project}</span>
                           {p.path && <span className="stats-proj-path muted">{p.path}</span>}
                         </span>
-                        <span className="stats-row-val">
+                        <span className="stats-row-val" title={tokenBreakdownTitle(p.totals)}>
                           {formatTokens(p.totals.total_tokens)}
                           <span className="muted">
                             {' '}

@@ -7,6 +7,7 @@ mod projects;
 mod providers;
 mod sessions;
 mod settings;
+mod update;
 mod usage;
 mod ws;
 
@@ -66,6 +67,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/usage", get(usage::global))
         .route("/api/stats", get(usage::stats))
+        .route("/api/update", get(update::status).post(update::start))
         .route("/api/settings", get(settings::get).put(settings::put))
         .route("/api/commands", get(commands::list))
         .route("/api/providers", get(providers::list))

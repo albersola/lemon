@@ -23,7 +23,7 @@ Lemon is a self-hosted web UI for **Claude Code**, **Codex**, and **Antigravity*
 
 **One binary, ready to go.** The server and web UI ship as a single Rust binary. You don't need Docker, a database server, or a runtime. It uses little memory and runs fine on a small VPS.
 
-**Private by default.** Your sessions and history are stored only on your server. Lemon has no telemetry or analytics, and it never will. It only contacts your agents' providers to check for updates and show your quotas.
+**Private by default.** Your sessions and history are stored only on your server. Lemon has no telemetry or analytics, and it never will. It only goes online to check for updates and fetch your agents' quotas, and you can turn off Lemon's own update check.
 
 > [!NOTE]
 > Lemon is in **alpha**. The interface and configuration may change.
@@ -36,7 +36,7 @@ On a Linux host with systemd:
 curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.sh | bash
 ```
 
-Then open Lemon in your browser (port `3456` by default) and sign in with the `LEMON_TOKEN` from `~/.lemon/.env`. To upgrade, run the same command again.
+Then open Lemon in your browser (port `3456` by default) and sign in with the `LEMON_TOKEN` from `~/.lemon/.env`. To upgrade, click **Update** in Lemon when a new release is out, or run the same command again.
 
 <details>
 <summary>Build from source, rollback, or uninstall</summary>
@@ -64,6 +64,7 @@ curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.s
 - **Three agents, one UI.** Set the model, effort, and permissions for each session.
 - **Slash commands.** Use your agent's commands, skills, and plugins from the composer.
 - **Git worktrees.** Give each session its own isolated copy of the repo.
+- **Projectless chats.** Start a quick chat in its own scratch workspace, with no repo needed.
 - **Diffs, files, and a terminal** right next to the chat, attached to the session's workspace.
 - **Agent manager.** Detect, install, and update agent CLIs from Settings.
 - **Usage tracking.** See quotas and token usage across sessions.
@@ -85,6 +86,7 @@ Lemon reads `~/.lemon/.env`. After editing it, run `systemctl --user restart lem
 | `LEMON_WORKTREES` | `~/.lemon/worktrees` | Where session worktrees live |
 | `LEMON_DB` | `~/.lemon/lemon.db` | SQLite database path |
 | `LEMON_SCROLLBACK_LINES` | `10000` | Terminal scrollback size |
+| `LEMON_UPDATE_CHECK` | `1` | Check GitHub Releases for new Lemon versions. Set to `0` to disable |
 | `RUST_LOG` | `lemon=info` | Log level filter |
 
 </details>

@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { AgentModelPicker } from './AgentModelPicker'
 import { PermissionModeSegmented } from './PermissionModePicker'
 import { ProvidersSettingsSection } from './ProvidersSettingsSection'
+import { LemonUpdateSettingsSection } from './LemonUpdate'
+import { useLemonUpdate } from '../hooks/useLemonUpdate'
 import { UsageView } from './UsageView'
 import { useProviderUpdates } from '../hooks/useProviders'
 import {
@@ -31,6 +33,7 @@ export type SettingsSection =
   | 'permissions'
   | 'naming'
   | 'models'
+  | 'updates'
   | 'usage'
   | 'stats'
 
@@ -56,6 +59,12 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         label: 'Sessions',
         description: 'Default provider, model, reasoning effort, and git workspace mode for new sessions.',
         icon: <SessionsIcon />,
+      },
+      {
+        id: 'updates',
+        label: 'Updates',
+        description: 'Your Lemon version and new releases published on GitHub.',
+        icon: <UpdateIcon />,
       },
     ],
   },
@@ -119,6 +128,7 @@ type Props = {
 export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSession }: Props) {
   const [settings, setSettings] = useSettings()
   const providerUpdates = useProviderUpdates()
+  const lemonUpdate = useLemonUpdate()
   const [settingsTab, setSettingsTab] = useState<Exclude<SettingsSection, 'usage' | 'stats'>>('appearance')
 
   const section: SettingsSection =
@@ -262,6 +272,7 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
   const navBadge = (id: SettingsSection): string | null => {
     if (id === 'appearance') return settings.theme === 'light' ? 'Light' : 'Dark'
     if (id === 'providers' && providerUpdates.updatesCount > 0) return String(providerUpdates.updatesCount)
+    if (id === 'updates' && lemonUpdate.available) return lemonUpdate.status?.latest_version ?? null
     if (id === 'naming') return settings.naming.enabled ? 'On' : 'Off'
     return null
   }
@@ -294,7 +305,9 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
               {group.items.map((item) => {
                 const active = item.id === section
                 const badge = navBadge(item.id)
-                const isUpdateBadge = item.id === 'providers' && providerUpdates.updatesCount > 0
+                const isUpdateBadge =
+                  (item.id === 'providers' && providerUpdates.updatesCount > 0) ||
+                  (item.id === 'updates' && lemonUpdate.available)
                 return (
                   <button
                     key={item.id}
@@ -532,6 +545,8 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
 
               {section === 'providers' && <ProvidersSettingsSection />}
 
+              {section === 'updates' && <LemonUpdateSettingsSection />}
+
               {section === 'permissions' && (
                 <section className="settings-card">
                   <div className="settings-card-head">
@@ -722,6 +737,14 @@ function BackIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M15 6l-6 6 6 6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function UpdateIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 4v11M7 10l5 5 5-5M5 20h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

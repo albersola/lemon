@@ -35,6 +35,7 @@ pub enum Status {
 }
 
 pub struct SpawnOpts {
+    pub id: Option<Uuid>,
     pub name: String,
     pub agent: AgentKind,
     pub initial_prompt: Option<String>,
@@ -165,7 +166,7 @@ impl Session {
         db: Db,
         home: PathBuf,
     ) -> anyhow::Result<Arc<Session>> {
-        let id = Uuid::new_v4();
+        let id = opts.id.unwrap_or_else(Uuid::new_v4);
         let initial_prompt = opts.initial_prompt.clone();
         let started_at = now_ms();
         let session = Session::build(
@@ -214,6 +215,7 @@ impl Session {
         let agent = AgentKind::from_command(&row.command).unwrap_or(AgentKind::Agy);
         let running = row.state == SessionState::Live && row.archived_at.is_none();
         let opts = SpawnOpts {
+            id: Some(row.id),
             name: row.name,
             agent,
             initial_prompt: None,
@@ -344,6 +346,7 @@ impl Session {
     pub fn relaunch_opts(&self) -> SpawnOpts {
         let cfg = self.chat.config();
         SpawnOpts {
+            id: None,
             name: self.name(),
             agent: self.agent,
             initial_prompt: None,
@@ -354,13 +357,13 @@ impl Session {
             project: self.project.clone(),
             repo: self.repo.clone(),
             worktree: self.worktree.clone(),
-            branch: git::current_branch(&self.cwd),
+            branch: self.project.as_ref().and_then(|_| git::current_branch(&self.cwd)),
             base_ref: self.base_ref.clone(),
         }
     }
 
     pub fn tick(&self) {
-        if !self.running() {
+        if !self.running() || self.project.is_none() {
             return;
         }
         let now = git::current_branch(&self.cwd);

@@ -56,7 +56,9 @@ export function DeleteDialog({
           </>
         ) : (
           <p>
-            This permanently deletes the session and its saved chat history. This cannot be undone.
+            {session.project
+              ? 'This permanently deletes the session and its saved chat history. This cannot be undone.'
+              : 'This permanently deletes the session, its saved chat history, and its temporary workspace files. This cannot be undone.'}
           </p>
         )}
         {session.worktree && (

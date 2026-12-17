@@ -281,7 +281,11 @@ fn build_naming_command(agent: &str, model: Option<&str>, effort: Option<&str>, 
     }
 }
 
-async fn cli_derive_names(prompt: &str, opts: &NamingOpts) -> Option<(Option<String>, Option<String>)> {
+async fn cli_derive_names(
+    prompt: &str,
+    opts: &NamingOpts,
+    need_branch: bool,
+) -> Option<(Option<String>, Option<String>)> {
     let agent = opts.agent.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("claude");
     let model = opts.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let effort = opts.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -293,11 +297,19 @@ async fn cli_derive_names(prompt: &str, opts: &NamingOpts) -> Option<(Option<Str
         .map(|s| format!("\nExtra rules: {s}"))
         .unwrap_or_default();
 
-    let meta_prompt = format!(
-        "Generate a short semantic session title (2-5 words) and a git branch name (conventional prefix like feat/, fix/, refactor/, docs/, chore/ + short lowercase kebab-case slug, max 32 chars) for this coding task.\n\
-        Reply with ONLY raw JSON, no markdown or explanation: {{\"title\":\"...\",\"branch\":\"...\"}}{extra}\n\
-        Task: {prompt}"
-    );
+    let meta_prompt = if need_branch {
+        format!(
+            "Generate a short semantic session title (2-5 words) and a git branch name (conventional prefix like feat/, fix/, refactor/, docs/, chore/ + short lowercase kebab-case slug, max 32 chars) for this coding task.\n\
+            Reply with ONLY raw JSON, no markdown or explanation: {{\"title\":\"...\",\"branch\":\"...\"}}{extra}\n\
+            Task: {prompt}"
+        )
+    } else {
+        format!(
+            "Generate a short semantic chat title (2-5 words) summarizing this message.\n\
+            Reply with ONLY raw JSON, no markdown or explanation: {{\"title\":\"...\"}}{extra}\n\
+            Message: {prompt}"
+        )
+    };
 
     let quoted = shell_quote(&meta_prompt);
     let cmd_str = build_naming_command(agent, model, effort, &quoted)?;
@@ -349,6 +361,21 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+fn scratch_dir_for(chats_root: &Path, id: Uuid) -> PathBuf {
+    chats_root.join(id.to_string())
+}
+
+fn is_managed_scratch_dir(
+    cwd: &Path,
+    project: Option<&str>,
+    repo: Option<&Path>,
+    worktree: Option<&Path>,
+    chats_root: &Path,
+    id: Uuid,
+) -> bool {
+    project.is_none() && repo.is_none() && worktree.is_none() && cwd == scratch_dir_for(chats_root, id)
+}
+
 pub async fn create(State(st): State<AppState>, Json(req): Json<CreateReq>) -> Result<Json<SessionInfo>, ApiError> {
     let bad = |m: String| ApiError(StatusCode::BAD_REQUEST, m);
     let agent = req
@@ -357,9 +384,13 @@ pub async fn create(State(st): State<AppState>, Json(req): Json<CreateReq>) -> R
         .ok_or_else(|| bad("unsupported agent; expected claude, codex, or agy".into()))?;
 
     let prompt = non_empty(req.prompt);
+    let project_input = non_empty(req.project);
     let manual_worktree = non_empty(req.worktree);
     let manual_name = non_empty(req.name);
-    let need_auto_branch = manual_worktree.is_none() && req.auto_worktree;
+    if project_input.is_none() && (manual_worktree.is_some() || req.auto_worktree) {
+        return Err(bad("worktrees require a project with a git repo".into()));
+    }
+    let need_auto_branch = project_input.is_some() && manual_worktree.is_none() && req.auto_worktree;
     let need_auto_name = manual_name.is_none();
 
     let derived = match &prompt {
@@ -367,7 +398,7 @@ pub async fn create(State(st): State<AppState>, Json(req): Json<CreateReq>) -> R
             let (fallback_title, fallback_branch) = derive_names_heuristic(p);
             let naming = req.naming.unwrap_or_default();
             if naming.enabled {
-                match cli_derive_names(p, &naming).await {
+                match cli_derive_names(p, &naming, need_auto_branch).await {
                     Some((t, b)) => Some((t.unwrap_or(fallback_title), b.unwrap_or(fallback_branch))),
                     None => Some((fallback_title, fallback_branch)),
                 }
@@ -378,45 +409,56 @@ pub async fn create(State(st): State<AppState>, Json(req): Json<CreateReq>) -> R
         _ => None,
     };
 
-    let base: PathBuf = match non_empty(req.project) {
-        Some(p) => expand_tilde(&p, &st.config.home),
-        None => st.config.home.clone(),
-    };
-    if !base.is_dir() {
-        return Err(bad(format!("{} is not a directory", base.display())));
-    }
-    let repo = git::repo_root(&base);
+    let (id, cwd, project, repo, worktree, branch, base_ref, touch_base, created_scratch) =
+        if let Some(p) = project_input {
+            let base = expand_tilde(&p, &st.config.home);
+            if !base.is_dir() {
+                return Err(bad(format!("{} is not a directory", base.display())));
+            }
+            let repo = git::repo_root(&base);
 
-    let (cwd, worktree, base_ref) = if let Some(branch) = manual_worktree {
-        let repo = repo.as_ref().ok_or_else(|| bad("worktrees need a git repo".into()))?;
-        let base_ref = git::current_branch(repo);
-        let path = git::worktree_add(repo, &branch, &st.config.worktrees)
-            .await
-            .map_err(|e| bad(format!("{e:#}")))?;
-        (path.clone(), Some(path), base_ref)
-    } else if req.auto_worktree {
-        let repo = repo.as_ref().ok_or_else(|| bad("worktrees need a git repo".into()))?;
-        let base_ref = git::current_branch(repo);
-        let raw_branch = match &derived {
-            Some((_, b)) => b.clone(),
-            None => format!("feat/session-{}", &Uuid::new_v4().simple().to_string()[..6]),
+            let (cwd, worktree, base_ref) = if let Some(branch) = manual_worktree {
+                let repo = repo.as_ref().ok_or_else(|| bad("worktrees need a git repo".into()))?;
+                let base_ref = git::current_branch(repo);
+                let path = git::worktree_add(repo, &branch, &st.config.worktrees)
+                    .await
+                    .map_err(|e| bad(format!("{e:#}")))?;
+                (path.clone(), Some(path), base_ref)
+            } else if req.auto_worktree {
+                let repo = repo.as_ref().ok_or_else(|| bad("worktrees need a git repo".into()))?;
+                let base_ref = git::current_branch(repo);
+                let raw_branch = match &derived {
+                    Some((_, b)) => b.clone(),
+                    None => format!("feat/session-{}", &Uuid::new_v4().simple().to_string()[..6]),
+                };
+                let branch = git::unique_branch(repo, &raw_branch, &st.config.worktrees).await;
+                let path = git::worktree_add(repo, &branch, &st.config.worktrees)
+                    .await
+                    .map_err(|e| bad(format!("{e:#}")))?;
+                (path.clone(), Some(path), base_ref)
+            } else {
+                (base.clone(), None, None)
+            };
+
+            let project = repo.as_deref().and_then(file_name).or_else(|| file_name(&base));
+            let branch = git::current_branch(&cwd);
+            let should_touch = repo.is_some() || base != st.config.home;
+            (None, cwd, project, repo, worktree, branch, base_ref, should_touch.then_some(base), None)
+        } else {
+            let id = Uuid::new_v4();
+            let scratch = scratch_dir_for(&st.config.chats, id);
+            tokio::fs::create_dir_all(&scratch)
+                .await
+                .map_err(|e| ApiError::internal(format!("creating chat scratch directory: {e}")))?;
+            (Some(id), scratch.clone(), None, None, None, None, None, None, Some(scratch))
         };
-        let branch = git::unique_branch(repo, &raw_branch, &st.config.worktrees).await;
-        let path = git::worktree_add(repo, &branch, &st.config.worktrees)
-            .await
-            .map_err(|e| bad(format!("{e:#}")))?;
-        (path.clone(), Some(path), base_ref)
-    } else {
-        (base.clone(), None, None)
-    };
 
-    let project = repo.as_deref().and_then(file_name).or_else(|| file_name(&base));
-    let branch = git::current_branch(&cwd);
     let name = manual_name
         .or_else(|| derived.map(|(t, _)| t))
         .unwrap_or_else(|| "New chat".into());
 
     let opts = SpawnOpts {
+        id,
         name,
         agent,
         initial_prompt: prompt,
@@ -425,13 +467,21 @@ pub async fn create(State(st): State<AppState>, Json(req): Json<CreateReq>) -> R
         chat_mode: non_empty(req.chat_mode),
         cwd,
         project,
-        repo: repo.clone(),
+        repo,
         worktree,
         branch,
         base_ref,
     };
-    let info = st.start(opts).await.map_err(ApiError::internal)?;
-    if repo.is_some() || base != st.config.home {
+    let info = match st.start(opts).await {
+        Ok(info) => info,
+        Err(e) => {
+            if let Some(dir) = created_scratch {
+                let _ = tokio::fs::remove_dir_all(&dir).await;
+            }
+            return Err(ApiError::internal(e));
+        }
+    };
+    if let Some(base) = touch_base {
         st.db.touch_project(base.to_string_lossy().into_owned(), now_ms());
     }
     Ok(Json(info))
@@ -499,10 +549,11 @@ pub(crate) fn maybe_auto_name_chat(st: AppState, s: Arc<Session>, prompt: String
         if !naming.enabled {
             return;
         }
-        if let Some((Some(title), _)) = cli_derive_names(&naming_prompt, &naming).await {
-            if s.name() == fallback_title && title != fallback_title {
-                s.rename(title);
-            }
+        if let Some((Some(title), _)) = cli_derive_names(&naming_prompt, &naming, false).await
+            && s.name() == fallback_title
+            && title != fallback_title
+        {
+            s.rename(title);
         }
     });
 }
@@ -515,11 +566,31 @@ pub async fn relaunch(
     if old.archived_at().is_none() && old.running() {
         return Err(ApiError(StatusCode::CONFLICT, "only archived or stopped sessions can be relaunched".into()));
     }
-    if !old.cwd.is_dir() {
-        return Err(ApiError(StatusCode::BAD_REQUEST, format!("{} no longer exists", old.cwd.display())));
-    }
-    let opts = old.relaunch_opts();
-    let info = st.start(opts).await.map_err(ApiError::internal)?;
+    let mut opts = old.relaunch_opts();
+    let created_scratch = if old.project.is_none() {
+        let new_id = Uuid::new_v4();
+        let scratch = scratch_dir_for(&st.config.chats, new_id);
+        tokio::fs::create_dir_all(&scratch)
+            .await
+            .map_err(|e| ApiError::internal(format!("creating chat scratch directory: {e}")))?;
+        opts.id = Some(new_id);
+        opts.cwd = scratch.clone();
+        Some(scratch)
+    } else {
+        if !old.cwd.is_dir() {
+            return Err(ApiError(StatusCode::BAD_REQUEST, format!("{} no longer exists", old.cwd.display())));
+        }
+        None
+    };
+    let info = match st.start(opts).await {
+        Ok(info) => info,
+        Err(e) => {
+            if let Some(dir) = created_scratch {
+                let _ = tokio::fs::remove_dir_all(&dir).await;
+            }
+            return Err(ApiError::internal(e));
+        }
+    };
     tracing::info!(old = %id, new = %info.id, "session relaunched");
     Ok(Json(info))
 }
@@ -602,12 +673,30 @@ pub async fn remove(
             .await
             .map_err(|e| ApiError(StatusCode::CONFLICT, format!("{e:#}")))?;
     }
+    let cleanup_scratch = is_managed_scratch_dir(
+        &s.cwd,
+        s.project.as_deref(),
+        s.repo.as_deref(),
+        s.worktree.as_deref(),
+        &st.config.chats,
+        s.id,
+    )
+    .then(|| s.cwd.clone());
+
     if st.remove_session(&id).is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "no such session".into()));
     }
     s.mark_removed();
     tracing::info!(%id, name = %s.name(), "session removed");
-    tokio::spawn(async move { s.terminate(KILL_GRACE).await });
+    tokio::spawn(async move {
+        s.terminate(KILL_GRACE).await;
+        if let Some(dir) = cleanup_scratch
+            && let Err(e) = tokio::fs::remove_dir_all(&dir).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(dir = %dir.display(), "failed to remove chat scratch directory: {e}");
+        }
+    });
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -660,5 +749,110 @@ mod tests {
             build_naming_command("codex", Some("gpt-5.6-luna"), Some("medium"), "'p'").as_deref(),
             Some(r#"codex exec --skip-git-repo-check -m 'gpt-5.6-luna' -c 'model_reasoning_effort="medium"' 'p'"#)
         );
+    }
+
+    #[test]
+    fn managed_scratch_dir_matches_only_projectless_session_folder() {
+        let chats = PathBuf::from("/home/alice/.lemon/chats");
+        let id = Uuid::new_v4();
+        let scratch = scratch_dir_for(&chats, id);
+
+        assert!(is_managed_scratch_dir(&scratch, None, None, None, &chats, id));
+        assert!(!is_managed_scratch_dir(&scratch, Some("proj"), None, None, &chats, id));
+        assert!(!is_managed_scratch_dir(&scratch, None, Some(Path::new("/repo")), None, &chats, id));
+        assert!(!is_managed_scratch_dir(&scratch, None, None, Some(Path::new("/wt")), &chats, id));
+        assert!(!is_managed_scratch_dir(Path::new("/home/alice"), None, None, None, &chats, id));
+        assert!(!is_managed_scratch_dir(&scratch_dir_for(&chats, Uuid::new_v4()), None, None, None, &chats, id));
+    }
+
+    #[tokio::test]
+    async fn projectless_session_creates_and_cleans_up_scratch_dir() {
+        let tmp = std::env::temp_dir().join(format!("lemon-projless-test-{}", Uuid::new_v4()));
+        let chats = tmp.join("chats");
+        let db = crate::db::Db::open(&tmp.join("lemon.db")).unwrap();
+        let cfg = crate::config::Config {
+            host: "127.0.0.1".into(),
+            port: 0,
+            token: None,
+            roots: vec![tmp.clone()],
+            worktrees: tmp.join("worktrees"),
+            chats: chats.clone(),
+            db: tmp.join("lemon.db"),
+            scrollback_lines: 100,
+            home: tmp.clone(),
+            repo: "albersola/lemon".into(),
+            update_check: false,
+        };
+        let st = AppState::new(cfg, db);
+
+        // Worktrees are rejected when no project is selected.
+        let wt_err = create(
+            State(st.clone()),
+            Json(CreateReq {
+                agent: Some(AgentKind::Claude),
+                command: None,
+                chat_model: None,
+                chat_effort: None,
+                chat_mode: None,
+                project: None,
+                worktree: None,
+                auto_worktree: true,
+                name: None,
+                prompt: None,
+                naming: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(wt_err.0, StatusCode::BAD_REQUEST);
+
+        // Creating without a project provisions an isolated scratch dir.
+        let Json(info) = create(
+            State(st.clone()),
+            Json(CreateReq {
+                agent: Some(AgentKind::Claude),
+                command: None,
+                chat_model: None,
+                chat_effort: None,
+                chat_mode: None,
+                project: None,
+                worktree: None,
+                auto_worktree: false,
+                name: Some("Quick question".into()),
+                prompt: None,
+                naming: None,
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(info.project, None);
+        assert_eq!(info.repo, None);
+        assert_eq!(info.branch, None);
+        assert_eq!(info.worktree, None);
+        let scratch = PathBuf::from(&info.cwd);
+        assert_eq!(scratch, scratch_dir_for(&chats, info.id));
+        assert!(scratch.is_dir());
+        assert!(st.db.recent_projects().await.unwrap().is_empty());
+
+        // Deleting permanently cleans up the scratch dir.
+        let status = remove(
+            State(st.clone()),
+            UrlPath(info.id),
+            Query(RemoveQuery { worktree: false, force: false }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        for _ in 0..40 {
+            if !scratch.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(!scratch.exists(), "scratch dir should be removed after delete");
+
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
     }
 }

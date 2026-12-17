@@ -227,6 +227,8 @@ pub struct DayStats {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
     pub messages: u64,
     pub sessions: u64,
     pub by_agent: DayAgentTokens,
@@ -540,10 +542,15 @@ fn collect_stats_sync(
         day_entry.total_tokens = day_entry.total_tokens.saturating_add(rec.totals.total_tokens);
         day_entry.input_tokens = day_entry.input_tokens.saturating_add(rec.totals.input_tokens);
         day_entry.output_tokens = day_entry.output_tokens.saturating_add(rec.totals.output_tokens);
-        day_entry.cache_tokens = day_entry
-            .cache_tokens
-            .saturating_add(rec.totals.cache_read_tokens)
+        day_entry.cache_read_tokens = day_entry
+            .cache_read_tokens
+            .saturating_add(rec.totals.cache_read_tokens);
+        day_entry.cache_creation_tokens = day_entry
+            .cache_creation_tokens
             .saturating_add(rec.totals.cache_creation_tokens);
+        day_entry.cache_tokens = day_entry
+            .cache_read_tokens
+            .saturating_add(day_entry.cache_creation_tokens);
         day_entry.messages = day_entry.messages.saturating_add(rec.totals.messages);
         day_entry.sessions = day_entry.sessions.saturating_add(rec.totals.sessions);
         match rec.agent {
@@ -621,6 +628,8 @@ fn empty_day_stats(day_num: i64) -> DayStats {
         input_tokens: 0,
         output_tokens: 0,
         cache_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
         messages: 0,
         sessions: 0,
         by_agent: DayAgentTokens::default(),
@@ -793,16 +802,25 @@ fn load_agy_summary_map(agy_dir: &Path) -> HashMap<String, (Option<String>, Opti
     map
 }
 
+fn is_scratch_chat_path(path: &Path) -> bool {
+    path.parent().is_some_and(|parent| parent.ends_with(".lemon/chats"))
+}
+
 fn project_label_from_path(path: Option<&str>, fallback: &str) -> String {
-    path.and_then(|p| {
+    if let Some(p) = path {
         let trimmed = p.trim_end_matches('/');
-        Path::new(trimmed)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    })
-    .unwrap_or_else(|| fallback.to_string())
+        let pb = Path::new(trimmed);
+        if is_scratch_chat_path(pb) {
+            return "No project".to_string();
+        }
+        if let Some(name) = pb.file_name().and_then(|n| n.to_str()).filter(|s| !s.is_empty()) {
+            return name.to_string();
+        }
+    }
+    if fallback.contains("--lemon-chats-") || fallback.contains("-lemon-chats-") {
+        return "No project".to_string();
+    }
+    fallback.to_string()
 }
 
 fn parse_claude_stats(path: &Path, mtime_ms: u64) -> Option<TranscriptRecord> {
@@ -2087,13 +2105,38 @@ mod tests {
         assert_eq!(stats_7d.totals.total_tokens, 2850);
         let day_sum: u64 = stats_7d.by_day.iter().map(|d| d.total_tokens).sum();
         assert_eq!(day_sum, stats_7d.totals.total_tokens);
+        for d in &stats_7d.by_day {
+            assert_eq!(d.cache_tokens, d.cache_read_tokens + d.cache_creation_tokens);
+            assert_eq!(
+                d.total_tokens,
+                d.input_tokens + d.output_tokens + d.cache_read_tokens + d.cache_creation_tokens
+            );
+        }
         assert_eq!(stats_7d.by_project[0].project, "lemon");
 
         let stats_today = collect_stats_sync(&home, StatsRange::Today, 0, now, counts, &cache);
         assert_eq!(stats_today.by_day.len(), 1);
         assert_eq!(stats_today.totals.sessions, 2);
         assert_eq!(stats_today.totals.total_tokens, 2250);
+        let today = &stats_today.by_day[0];
+        assert_eq!(today.input_tokens, 400);
+        assert_eq!(today.output_tokens, 250);
+        assert_eq!(today.cache_read_tokens, 1550);
+        assert_eq!(today.cache_creation_tokens, 50);
+        assert_eq!(today.cache_tokens, 1600);
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn scratch_chat_paths_group_under_no_project() {
+        assert_eq!(
+            project_label_from_path(Some("/home/alice/.lemon/chats/550e8400-e29b-41d4-a716-446655440000"), "unknown"),
+            "No project"
+        );
+        assert_eq!(
+            project_label_from_path(Some("/home/alice/dev/lemon"), "unknown"),
+            "lemon"
+        );
     }
 }

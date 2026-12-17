@@ -80,6 +80,12 @@ const QUICK_PROMPTS = [
   'Find TODOs or potential bugs in the codebase',
 ]
 
+const GENERAL_QUICK_PROMPTS = [
+  'Help me brainstorm and structure an idea',
+  'Write a quick script to automate a task',
+  'Explain a technical concept with examples',
+]
+
 function buildTurns(events: StoredChatEvent[]): { turns: Turn[]; orphanErrors: string[] } {
   const byId = new Map<string, Turn>()
   const order: Turn[] = []
@@ -544,11 +550,11 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
       <div className="chat-thread" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat-thread-inner">
           {turns.length > 0 && (
-            <div className="chat-inline-meta" title={session.cwd}>
+            <div className="chat-inline-meta" title={session.project ? session.cwd : 'Temporary workspace'}>
               <span className={`dot ${session.status}`} />
               <span className="chat-inline-name">{session.name}</span>
               <span className="chat-inline-sub">
-                {[session.project, session.branch].filter(Boolean).join(' · ') || session.cwd}
+                {session.project ? [session.project, session.branch].filter(Boolean).join(' · ') : 'No project'}
               </span>
               {session.worktree && <span className="tag">wt</span>}
             </div>
@@ -561,11 +567,13 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
               </div>
               <h3>{session.name}</h3>
               <p className="muted">
-                {[session.project, session.branch].filter(Boolean).join(' · ') || session.cwd}
+                {session.project
+                  ? [session.project, session.branch].filter(Boolean).join(' · ')
+                  : 'No project · temporary workspace'}
               </p>
               {!readOnly && (
                 <div className="chat-suggestions">
-                  {QUICK_PROMPTS.map((q) => (
+                  {(session.project ? QUICK_PROMPTS : GENERAL_QUICK_PROMPTS).map((q) => (
                     <button
                       key={q}
                       type="button"

@@ -27,6 +27,8 @@ export function ArchivedView({ sessions, onSelect, onUnarchive, onDelete }: Prop
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const hasProjectless = useMemo(() => sessions.some((s) => !s.project), [sessions])
+
   const projects = useMemo(() => {
     const set = new Set<string>()
     for (const s of sessions) {
@@ -38,9 +40,10 @@ export function ArchivedView({ sessions, onSelect, onUnarchive, onDelete }: Prop
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return sessions.filter((s) => {
-      if (projectFilter !== 'all' && s.project !== projectFilter) return false
+      if (projectFilter === '__none__' && s.project !== null) return false
+      if (projectFilter !== 'all' && projectFilter !== '__none__' && s.project !== projectFilter) return false
       if (!q) return true
-      return [s.name, s.project, s.branch, s.command, s.cwd]
+      return [s.name, s.project ?? 'no project', s.branch, s.command, s.cwd]
         .filter(Boolean)
         .some((v) => v!.toLowerCase().includes(q))
     })
@@ -81,13 +84,14 @@ export function ArchivedView({ sessions, onSelect, onUnarchive, onDelete }: Prop
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            {projects.length > 1 && (
+            {projects.length + (hasProjectless ? 1 : 0) > 1 && (
               <select
                 aria-label="Filter by project"
                 value={projectFilter}
                 onChange={(e) => setProjectFilter(e.target.value)}
               >
                 <option value="all">All projects</option>
+                {hasProjectless && <option value="__none__">No project</option>}
                 {projects.map((proj) => (
                   <option key={proj} value={proj}>
                     {proj}
@@ -128,8 +132,10 @@ export function ArchivedView({ sessions, onSelect, onUnarchive, onDelete }: Prop
                         {formatRelativeTime(ts)}
                       </span>
                     </div>
-                    <div className="archived-item-meta" title={s.cwd}>
-                      <span>{[s.project, s.branch].filter(Boolean).join(' · ') || s.cwd}</span>
+                    <div className="archived-item-meta" title={s.project ? s.cwd : 'Temporary workspace'}>
+                      <span>
+                        {s.project ? [s.project, s.branch].filter(Boolean).join(' · ') : 'No project'}
+                      </span>
                       {s.worktree && <span className="tag">wt</span>}
                       <span className="archived-item-cmd">
                         <code>{s.command}</code>
