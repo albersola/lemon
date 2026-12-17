@@ -4904,21 +4904,6 @@ pre.code.wrap {
   background: currentColor;
 }
 
-.right-nav-close {
-  margin-top: 4px;
-  min-height: 36px;
-  border-top-left-radius: 9px;
-  color: var(--muted);
-  border-color: var(--border);
-  background: var(--subtle-fill);
-}
-
-.right-nav-close:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: var(--border-strong);
-  color: var(--text-strong);
-}
-
 .right-nav-icon {
   position: relative;
   display: inline-flex;
@@ -6184,10 +6169,6 @@ pre.code.wrap {
 
   .right-nav-btn.mobile-sessions-btn {
     display: flex;
-  }
-
-  .right-nav-close {
-    display: none;
   }
 
   .settings-layout {

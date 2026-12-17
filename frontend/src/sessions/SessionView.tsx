@@ -287,20 +287,6 @@ export function SessionView({
                 </button>
               )
             })}
-            {rightTab !== null && (
-              <button
-                type="button"
-                className="right-nav-btn right-nav-close"
-                onClick={closePanel}
-                title="Close panel (Alt+])"
-                aria-label="Close panel"
-              >
-                <span className="right-nav-icon">
-                  <PanelRightCloseIcon />
-                </span>
-                <span className="right-nav-lbl">Close</span>
-              </button>
-            )}
           </div>
 
           <div className="right-sidenav-foot">
@@ -424,16 +410,6 @@ function CloseIcon() {
   return (
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function PanelRightCloseIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M15 4v16" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M9 10l2 2-2 2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
