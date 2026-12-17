@@ -961,6 +961,32 @@ button.danger:hover:not(:disabled) {
   background: var(--bg);
 }
 
+.tree-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tree-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.tree-toggle-btn:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.files.tree-hidden .tree {
+  display: none;
+}
+
 button.icon {
   background: transparent;
   border: none;
@@ -1019,11 +1045,15 @@ button.icon {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 12px;
+}
+
+.viewer-head .viewer-path {
+  flex: 1;
 }
 
 .viewer-path {
@@ -6195,6 +6225,15 @@ pre.code.wrap {
   .files .tree {
     width: 100%;
     border-right: none;
+  }
+
+  .files.tree-hidden:not(.has-selection) .tree {
+    display: block;
+  }
+
+  .files .tree-toggle-btn,
+  .files .viewer-head-empty {
+    display: none;
   }
 
   .files .viewer {

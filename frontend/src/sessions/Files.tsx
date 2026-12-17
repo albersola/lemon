@@ -12,15 +12,35 @@ export type OpenFileTarget = {
 
 type Dirs = Record<string, Tree | 'loading' | { error: string }>
 
+const TREE_HIDDEN_KEY = 'lemon.files.treeHidden'
+
+function loadTreeHidden() {
+  try {
+    return localStorage.getItem(TREE_HIDDEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function Files({ sessionId, openTarget }: { sessionId: string; openTarget?: OpenFileTarget | null }) {
   const [dirs, setDirs] = useState<Dirs>({})
   const [open, setOpen] = useState<Set<string>>(new Set(['']))
   const [selected, setSelected] = useState<OpenFileTarget | null>(openTarget ?? null)
   const [selectedTreePath, setSelectedTreePath] = useState<string | null>(null)
+  const [treeHidden, setTreeHidden] = useState(loadTreeHidden)
   const dirsRef = useRef(dirs)
   useEffect(() => {
     dirsRef.current = dirs
   })
+
+  function toggleTree() {
+    const next = !treeHidden
+    setTreeHidden(next)
+    try {
+      localStorage.setItem(TREE_HIDDEN_KEY, next ? '1' : '0')
+    } catch {
+    }
+  }
 
   const load = useCallback(
     async (path: string) => {
@@ -120,13 +140,24 @@ export function Files({ sessionId, openTarget }: { sessionId: string; openTarget
   }
 
   return (
-    <div className={`files ${selected ? 'has-selection' : ''}`}>
+    <div className={`files ${selected ? 'has-selection' : ''} ${treeHidden ? 'tree-hidden' : ''}`}>
       <div className="tree">
         <div className="tree-head">
           <span className="muted">Files</span>
-          <button className="icon" title="Refresh" onClick={refresh}>
-            ↻
-          </button>
+          <span className="tree-head-actions">
+            <button type="button" className="icon" title="Refresh" onClick={refresh}>
+              ↻
+            </button>
+            <button
+              type="button"
+              className="icon tree-toggle-btn"
+              title="Hide file tree"
+              aria-label="Hide file tree"
+              onClick={toggleTree}
+            >
+              <TreeToggleIcon collapsed={false} />
+            </button>
+          </span>
         </div>
         {renderDir('', 0)}
       </div>
@@ -141,9 +172,26 @@ export function Files({ sessionId, openTarget }: { sessionId: string; openTarget
             seq={selected.seq}
             onResolved={handleResolved}
             onBack={() => setSelected(null)}
+            treeHidden={treeHidden}
+            onShowTree={toggleTree}
           />
         ) : (
-          <p className="empty">Select a file.</p>
+          <>
+            {treeHidden && (
+              <div className="viewer-head viewer-head-empty">
+                <button
+                  type="button"
+                  className="icon tree-toggle-btn"
+                  title="Show file tree"
+                  aria-label="Show file tree"
+                  onClick={toggleTree}
+                >
+                  <TreeToggleIcon collapsed />
+                </button>
+              </div>
+            )}
+            <p className="empty">Select a file.</p>
+          </>
         )}
       </div>
     </div>
@@ -168,9 +216,11 @@ type ViewerProps = {
   seq: number
   onResolved: (path: string, inCwd: boolean) => void
   onBack?: () => void
+  treeHidden?: boolean
+  onShowTree?: () => void
 }
 
-function Viewer({ sessionId, path, line, endLine, seq, onResolved, onBack }: ViewerProps) {
+function Viewer({ sessionId, path, line, endLine, seq, onResolved, onBack, treeHidden, onShowTree }: ViewerProps) {
   const theme = useTheme()
   const [file, setFile] = useState<FileContent | null>(null)
   const [wrap, setWrap] = useState(loadWrap)
@@ -242,6 +292,17 @@ function Viewer({ sessionId, path, line, endLine, seq, onResolved, onBack }: Vie
         {onBack && (
           <button type="button" className="viewer-back-btn" onClick={onBack} title="Back to file list">
             ← Files
+          </button>
+        )}
+        {treeHidden && onShowTree && (
+          <button
+            type="button"
+            className="icon tree-toggle-btn"
+            title="Show file tree"
+            aria-label="Show file tree"
+            onClick={onShowTree}
+          >
+            <TreeToggleIcon collapsed />
           </button>
         )}
         <span className="viewer-path" title={displayPath}>
@@ -384,5 +445,21 @@ function Viewer({ sessionId, path, line, endLine, seq, onResolved, onBack }: Vie
         )}
       </div>
     </>
+  )
+}
+
+function TreeToggleIcon({ collapsed }: { collapsed: boolean }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M9 4v16" stroke="currentColor" strokeWidth="1.8" />
+      <path
+        d={collapsed ? 'M13 10l2 2-2 2' : 'M15 10l-2 2 2 2'}
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   )
 }
