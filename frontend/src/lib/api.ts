@@ -242,6 +242,8 @@ export type DayStats = {
   input_tokens: number
   output_tokens: number
   cache_tokens: number
+  cache_read_tokens: number
+  cache_creation_tokens: number
   messages: number
   sessions: number
   by_agent: {
