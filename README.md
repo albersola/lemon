@@ -96,5 +96,3 @@ Lemon reads `~/.lemon/.env`. After editing it, run `systemctl --user restart lem
 ## Contributing
 
 Issues and PRs are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-<div align="center"><sub>MIT © Alberto Sola · Made with 🍋</sub></div>
