@@ -2261,11 +2261,102 @@ pre.code.wrap {
   padding-right: 8px;
 }
 
-.changes-totals {
-  padding: 2px 8px 6px;
-  font-size: 12px;
+.changes-v {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.changes-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.changes-filter {
+  flex: 1;
+  min-width: 80px;
+  max-width: 320px;
+  background: var(--input-bg);
+  border-color: var(--border-input);
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.changes-totals {
+  white-space: nowrap;
+}
+
+.changes-bar-tools {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+
+.changes-stream {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 10px 40vh;
+}
+
+.file-diff {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-bottom: 10px;
+  scroll-margin-top: 8px;
+}
+
+.file-diff-head {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  border-radius: 6px 6px 0 0;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.file-diff.collapsed .file-diff-head {
+  border-bottom: none;
+  border-radius: 6px;
+}
+
+.file-diff-head .viewer-path {
+  flex: 1;
+}
+
+.file-diff-body {
+  overflow-x: auto;
+}
+
+.file-diff-body .diff {
+  padding: 0 0 4px;
+}
+
+.file-diff-body .diff-row.d-hunk:first-child {
+  margin-top: 0;
+}
+
+.file-diff-msg {
+  margin: 0;
+  padding: 12px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .change-row {
