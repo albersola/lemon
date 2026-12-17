@@ -780,6 +780,8 @@ mod tests {
             db: tmp.join("lemon.db"),
             scrollback_lines: 100,
             home: tmp.clone(),
+            repo: "albersola/lemon".into(),
+            update_check: false,
         };
         let st = AppState::new(cfg, db);
 

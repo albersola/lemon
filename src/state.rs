@@ -12,6 +12,7 @@ use crate::{
     config::Config,
     db::{Db, SessionRow},
     session::{AppEvent, Session, SessionInfo, SpawnOpts},
+    update::Updater,
     workspace::{
         providers::ProviderCache,
         usage::{QuotaCache, StatsCache},
@@ -29,12 +30,14 @@ pub struct AppState {
     pub usage: Arc<QuotaCache>,
     pub stats: Arc<StatsCache>,
     pub providers: Arc<ProviderCache>,
+    pub updater: Arc<Updater>,
     pub shutdown: CancellationToken,
 }
 
 impl AppState {
     pub fn new(config: Config, db: Db) -> AppState {
         AppState {
+            updater: Arc::new(Updater::new(&config)),
             config: Arc::new(config),
             sessions: Default::default(),
             bus: broadcast::channel(1024).0,

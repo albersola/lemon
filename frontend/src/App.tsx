@@ -11,6 +11,7 @@ import { Sidebar } from './components/Sidebar'
 import { useSessions, type Alert } from './hooks/useSessions'
 import { prefetchProjects } from './hooks/useProjects'
 import { prefetchProviders } from './hooks/useProviders'
+import { useLemonUpdateChecker } from './hooks/useLemonUpdate'
 import { hydrateSettingsFromServer, loadSettings } from './lib/settings'
 
 type Auth = 'checking' | 'login' | 'unconfigured' | 'ready'
@@ -183,6 +184,8 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
     setRoute(next)
     setDrawerOpen(false)
   }, [])
+
+  useLemonUpdateChecker()
 
   useEffect(() => {
     prefetchProjects()

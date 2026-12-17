@@ -5,6 +5,7 @@ import { STATUS_LABEL } from '../lib/status'
 import type { Alert } from '../hooks/useSessions'
 import { useProviderUpdates } from '../hooks/useProviders'
 import { ProviderUpdateDot } from './ProviderUpdateBadge'
+import { LemonUpdateBanner } from './LemonUpdate'
 
 type Props = {
   sessions: SessionInfo[]
@@ -71,6 +72,7 @@ export function Sidebar(p: Props) {
           </button>
         </div>
       )}
+      <LemonUpdateBanner />
       {p.error && (
         <p className="error" onClick={p.onDismissError} title="Dismiss">
           {p.error}

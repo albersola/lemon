@@ -302,6 +302,22 @@ export type CommandsResponse = {
 
 export type Health = { version: string; running: number }
 
+export type LemonUpdateJob = { state: 'running' | 'failed'; log: string | null }
+
+export type LemonUpdateStatus = {
+  enabled: boolean
+  current_version: string
+  latest_version: string | null
+  update_available: boolean
+  release_url: string | null
+  published_at: string | null
+  checked_at: number | null
+  error: string | null
+  can_self_update: boolean
+  manual_command: string
+  job: LemonUpdateJob | null
+}
+
 export type ProviderInfo = {
   id: AgentKind
   installed: boolean
@@ -369,6 +385,9 @@ const q = (path: string) => `path=${encodeURIComponent(path)}`
 export const api = {
   me: () => request<{ auth_required: boolean }>('GET', '/api/me'),
   health: () => request<Health>('GET', '/api/health'),
+  lemonUpdate: (refresh = false) =>
+    request<LemonUpdateStatus>('GET', `/api/update${refresh ? '?refresh=true' : ''}`),
+  startLemonUpdate: () => request<LemonUpdateStatus>('POST', '/api/update'),
   login: (token: string) => request<void>('POST', '/api/login', { token }),
   getSettings: () =>
     request<{ settings: Record<string, unknown> | null; updated_at: number | null }>('GET', '/api/settings'),

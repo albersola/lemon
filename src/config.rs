@@ -10,6 +10,9 @@ pub struct Config {
     pub db: PathBuf,
     pub scrollback_lines: usize,
     pub home: PathBuf,
+    /// GitHub `owner/name` whose releases Lemon checks for updates.
+    pub repo: String,
+    pub update_check: bool,
 }
 
 pub fn expand_tilde(p: &str, home: &std::path::Path) -> PathBuf {
@@ -52,6 +55,9 @@ impl Config {
             scrollback_lines: var("LEMON_SCROLLBACK_LINES")
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(crate::shell::DEFAULT_SCROLLBACK_LINES),
+            repo: var("LEMON_REPO").unwrap_or_else(|| "albersola/lemon".into()),
+            update_check: !var("LEMON_UPDATE_CHECK")
+                .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")),
             home,
         }
     }

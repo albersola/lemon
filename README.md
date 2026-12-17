@@ -62,6 +62,7 @@ Running from source (`make run` / `cargo run`)? Create a `.env` in the repo root
 | `LEMON_WORKTREES` | `~/.lemon/worktrees` | Directory for session Git worktrees |
 | `LEMON_DB` | `~/.lemon/lemon.db` | SQLite database path |
 | `LEMON_SCROLLBACK_LINES` | `10000` | Terminal scrollback buffer size |
+| `LEMON_UPDATE_CHECK` | `1` | Check GitHub Releases for new Lemon versions and offer a one-click update. Set to `0` to disable |
 | `RUST_LOG` | `lemon=info` | Log level filter |
 
 ## Why Lemon?

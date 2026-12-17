@@ -5,6 +5,7 @@ mod db;
 mod session;
 mod shell;
 mod state;
+mod update;
 mod workspace;
 
 use std::time::Duration;

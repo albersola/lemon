@@ -674,7 +674,7 @@ fn combine_output(stdout: &[u8], stderr: &[u8]) -> String {
     }
 }
 
-async fn curl_get(url: &str, headers: &[(&str, String)]) -> Result<String, String> {
+pub(crate) async fn curl_get(url: &str, headers: &[(&str, String)]) -> Result<String, String> {
     let mut cfg = format!(
         "silent\nshow-error\nfail\nlocation\nmax-time = {CURL_TIMEOUT_SECS}\nurl = \"{}\"\n",
         escape_curl_str(url)
