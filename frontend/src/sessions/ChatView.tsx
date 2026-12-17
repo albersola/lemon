@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   api,
+  attachmentUrl,
   wsUrl,
   type ChatConfig,
+  type ChatImageRef,
   type ChatWsOut,
   type DeniedAction,
   type SessionInfo,
@@ -26,6 +28,8 @@ import { PermissionModePicker } from '../components/PermissionModePicker'
 import { Markdown } from '../components/Markdown'
 import { SlashCommandMenu } from '../components/SlashCommandMenu'
 import { useSlashMenu } from '../hooks/useSlashMenu'
+import { fetchImagePayloads, useComposerPaste, type ImagePayload } from '../hooks/useComposerPaste'
+import { PendingImageStrip, SentImages } from '../components/ImageAttachments'
 
 type Props = {
   session: SessionInfo
@@ -52,6 +56,7 @@ type Turn = {
   id: string
   startedAt: number
   userText: string
+  userImages: ChatImageRef[]
   requestedModel?: string | null
   requestedEffort?: string | null
   requestedMode?: string | null
@@ -98,6 +103,7 @@ function buildTurns(events: StoredChatEvent[]): { turns: Turn[]; orphanErrors: s
         id: turnId,
         startedAt: ts,
         userText: '',
+        userImages: [],
         steps: [],
         done: false,
         deniedActions: [],
@@ -114,6 +120,7 @@ function buildTurns(events: StoredChatEvent[]): { turns: Turn[]; orphanErrors: s
       case 'user_message': {
         const t = getOrCreate(event.turn_id, ts)
         t.userText = event.text
+        t.userImages = event.images ?? []
         t.requestedModel = event.model
         t.requestedEffort = event.effort
         t.requestedMode = event.mode
@@ -336,6 +343,7 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
   const wsRef = useRef<WebSocket | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const paste = useComposerPaste({ value: draft, setValue: setDraft, textareaRef })
   const onTurnFinishedRef = useRef(onTurnFinished)
   const prevBusyRef = useRef(false)
 
@@ -491,9 +499,9 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
     syncConfig({ mode: nextMode })
   }
 
-  function sendPrompt(text: string, overrideMode?: string) {
+  function sendPrompt(text: string, overrideMode?: string, images: ImagePayload[] = []) {
     const clean = text.trim()
-    if (!clean || busy || wsRef.current?.readyState !== WebSocket.OPEN) return
+    if ((!clean && images.length === 0) || busy || wsRef.current?.readyState !== WebSocket.OPEN) return false
     const modeToSend = overrideMode ?? activeMode.id
     if (overrideMode) setModeId(overrideMode)
     setPinnedBottom(true)
@@ -501,17 +509,32 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
       JSON.stringify({
         type: 'prompt',
         text: clean,
+        images: images.length > 0 ? images : undefined,
         model: activeModel?.id ?? modelId,
         effort: hasEffort ? activeEffort : undefined,
         mode: modeToSend,
       }),
     )
-    setDraft('')
+    return true
+  }
+
+  function sendDraft() {
+    if (sendPrompt(paste.expand(draft), undefined, paste.imagePayload())) {
+      setDraft('')
+      paste.reset()
+    }
+  }
+
+  async function retryTurn(turn: Turn, overrideMode: string) {
+    const images = await fetchImagePayloads(
+      turn.userImages.map((img) => ({ url: attachmentUrl(session.id, img.id), mediaType: img.media_type })),
+    ).catch(() => [])
+    sendPrompt(turn.userText, overrideMode, images)
   }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    sendPrompt(draft)
+    sendDraft()
   }
 
   function handleCancel() {
@@ -537,12 +560,17 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
     commands,
     disabled: !connected || readOnly,
     onInsert: insertSlashText,
-    onExecute: !busy ? (cmd) => sendPrompt(cmd) : undefined,
+    onExecute: !busy
+      ? (cmd) => {
+          if (sendPrompt(cmd)) setDraft('')
+        }
+      : undefined,
   })
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (slashMenu.handleKeyDown(e)) return
-    handleScrollableDraftKey(e, busy, () => sendPrompt(draft))
+    if (paste.handleKeyDown(e)) return
+    handleScrollableDraftKey(e, busy, sendDraft)
   }
 
   return (
@@ -598,15 +626,20 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
                 .join('\n\n')
               return (
                 <article key={turn.id} className="chat-turn">
-                  {turn.userText && (
+                  {(turn.userText || turn.userImages.length > 0) && (
                     <div className="chat-user-row">
                       <div className="chat-user-col">
-                        <div className="chat-user-bubble">
-                          <div className="chat-user-text">{renderUserText(turn.userText)}</div>
-                        </div>
-                        <div className="chat-user-actions">
-                          <CopyButton text={turn.userText} label="Copy message" />
-                        </div>
+                        <SentImages urls={turn.userImages.map((img) => attachmentUrl(session.id, img.id))} />
+                        {turn.userText && (
+                          <div className="chat-user-bubble">
+                            <UserText text={turn.userText} />
+                          </div>
+                        )}
+                        {turn.userText && (
+                          <div className="chat-user-actions">
+                            <CopyButton text={turn.userText} label="Copy message" />
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -664,12 +697,12 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
                             <code>{turn.requestedMode ?? activeMode.id}</code> mode.
                           </span>
                         </div>
-                        {!readOnly && turn.userText && (
+                        {!readOnly && (turn.userText || turn.userImages.length > 0) && (
                           <button
                             type="button"
                             className="primary chat-denied-retry"
                             disabled={busy}
-                            onClick={() => sendPrompt(turn.userText, 'unrestricted')}
+                            onClick={() => void retryTurn(turn, 'unrestricted')}
                           >
                             Switch to Unrestricted &amp; Retry
                           </button>
@@ -721,7 +754,12 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
 
       {!readOnly && (
         <div className="chat-composer-dock">
-          <form className="chat-composer" onSubmit={handleSubmit}>
+          <form
+            className="chat-composer"
+            onSubmit={handleSubmit}
+            onDrop={paste.onDrop}
+            onDragOver={paste.onDragOver}
+          >
             <SlashCommandMenu
               open={slashMenu.open}
               items={slashMenu.matches}
@@ -745,8 +783,10 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={handleKeyDown}
+              onPaste={paste.onPaste}
               disabled={!connected}
             />
+            <PendingImageStrip images={paste.images} error={paste.error} onRemove={paste.removeImage} />
 
             <div className="chat-controls">
               <div className="chat-controls-left">
@@ -791,7 +831,7 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
                   <button
                     type="submit"
                     className="primary chat-send-btn"
-                    disabled={!connected || !draft.trim()}
+                    disabled={!connected || (!draft.trim() && paste.images.length === 0)}
                     title="Send prompt (Enter)"
                     aria-label="Send prompt"
                   >
@@ -804,6 +844,25 @@ export function ChatView({ session, active, onOpenFile, onTurnFinished }: Props)
         </div>
       )}
     </div>
+  )
+}
+
+const USER_TEXT_COLLAPSE_CHARS = 1200
+const USER_TEXT_COLLAPSE_LINES = 14
+
+/** User message text, folded when it's long (e.g. a big paste). */
+function UserText({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const long = text.length > USER_TEXT_COLLAPSE_CHARS || text.split('\n').length > USER_TEXT_COLLAPSE_LINES
+  return (
+    <>
+      <div className={`chat-user-text ${long && !expanded ? 'collapsed' : ''}`}>{renderUserText(text)}</div>
+      {long && (
+        <button type="button" className="chat-user-more" onClick={() => setExpanded((v) => !v)}>
+          {expanded ? 'Show less' : `Show more (${text.split('\n').length} lines)`}
+        </button>
+      )}
+    </>
   )
 }
 

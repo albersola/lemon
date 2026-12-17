@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{
-    AgentKind, ChatEvent, DeniedAction, TurnRequest, TurnUsage,
+    AgentKind, ChatEvent, DeniedAction, TurnRequest, TurnUsage, attachments,
     driver::{AgentDriver, DriverInvocation, ParseOutput, TurnParser},
 };
 
@@ -63,6 +63,12 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
         }
     }
 
+    if let Some(payload) = stream_json_with_images(req) {
+        args.push("--input-format".into());
+        args.push("stream-json".into());
+        return DriverInvocation { args, stdin: Some(payload) };
+    }
+
     let prompt_trimmed = req.prompt.trim_start();
     if prompt_trimmed.starts_with('/') && req.prompt.len() <= 64 * 1024 {
         args.push("--".into());
@@ -74,6 +80,35 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
         args,
         stdin: Some(req.prompt.clone()),
     }
+}
+
+/// Claude only accepts images through `--input-format stream-json`, as
+/// base64 content blocks next to the text of a single user message.
+fn stream_json_with_images(req: &TurnRequest) -> Option<String> {
+    let images: Vec<Value> = req
+        .images
+        .iter()
+        .filter_map(|img| {
+            let data = attachments::read_base64(&img.path)?;
+            Some(json!({
+                "type": "image",
+                "source": { "type": "base64", "media_type": img.media_type, "data": data },
+            }))
+        })
+        .collect();
+    if images.is_empty() {
+        return None;
+    }
+    let mut content = Vec::with_capacity(images.len() + 1);
+    if !req.prompt.trim().is_empty() {
+        content.push(json!({ "type": "text", "text": req.prompt }));
+    }
+    content.extend(images);
+    let msg = json!({
+        "type": "user",
+        "message": { "role": "user", "content": content },
+    });
+    Some(format!("{msg}\n"))
 }
 
 impl AgentDriver for ClaudeDriver {
@@ -578,6 +613,7 @@ mod tests {
         TurnRequest {
             turn_id: "t1".into(),
             prompt: "-check this".into(),
+            images: Vec::new(),
             cwd: PathBuf::from("/tmp"),
             home: PathBuf::from("/tmp"),
             external_session_id: ext.map(str::to_string),
@@ -652,6 +688,27 @@ mod tests {
                 r#"{"sandbox":{"enabled":false}}"#,
             ]
         );
+    }
+
+    #[test]
+    fn sends_images_as_stream_json_content_blocks() {
+        let dir = std::env::temp_dir().join(format!("lemon-claude-img-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.png");
+        std::fs::write(&path, b"png-bytes").unwrap();
+        let mut r = req(None, None, Some("auto"), None);
+        r.images = vec![crate::chat::attachments::TurnImage { path, media_type: "image/png".into() }];
+
+        let inv = ClaudeDriver.build_invocation(&r);
+        assert!(inv.args.windows(2).any(|w| w == ["--input-format", "stream-json"]));
+        let msg: Value = serde_json::from_str(inv.stdin.as_deref().unwrap().trim()).unwrap();
+        let content = &msg["message"]["content"];
+        assert_eq!(msg["type"], "user");
+        assert_eq!(content[0]["text"], "-check this");
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["source"]["media_type"], "image/png");
+        assert_eq!(content[1]["source"]["data"], "cG5nLWJ5dGVz");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

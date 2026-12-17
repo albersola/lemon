@@ -7,6 +7,7 @@ pub struct Config {
     pub roots: Vec<PathBuf>,
     pub worktrees: PathBuf,
     pub chats: PathBuf,
+    pub attachments: PathBuf,
     pub db: PathBuf,
     pub scrollback_lines: usize,
     pub home: PathBuf,
@@ -43,6 +44,10 @@ impl Config {
             &var("LEMON_CHATS").unwrap_or_else(|| "~/.lemon/chats".into()),
             &home,
         );
+        let attachments = expand_tilde(
+            &var("LEMON_ATTACHMENTS").unwrap_or_else(|| "~/.lemon/attachments".into()),
+            &home,
+        );
         let db = expand_tilde(&var("LEMON_DB").unwrap_or_else(|| "~/.lemon/lemon.db".into()), &home);
         Config {
             host: var("HOST").unwrap_or_else(|| "127.0.0.1".into()),
@@ -51,6 +56,7 @@ impl Config {
             roots,
             worktrees,
             chats,
+            attachments,
             db,
             scrollback_lines: var("LEMON_SCROLLBACK_LINES")
                 .and_then(|v| v.trim().parse().ok())

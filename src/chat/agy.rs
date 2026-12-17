@@ -91,8 +91,23 @@ pub fn build_args(req: &TurnRequest) -> Vec<String> {
         }
     }
 
-    args.push(format!("--print={}", req.prompt));
+    args.push(format!("--print={}", prompt_with_image_paths(req)));
     args
+}
+
+/// agy has no image input flag, but its file tools can view images, so
+/// point it at the saved files.
+fn prompt_with_image_paths(req: &TurnRequest) -> String {
+    if req.images.is_empty() {
+        return req.prompt.clone();
+    }
+    let mut out = req.prompt.clone();
+    out.push_str("\n\n[The user attached the following image(s). Open and look at each one before answering:]");
+    for img in &req.images {
+        out.push_str("\n- ");
+        out.push_str(&img.path.to_string_lossy());
+    }
+    out
 }
 
 impl AgentDriver for AgyDriver {
@@ -386,6 +401,7 @@ mod tests {
         TurnRequest {
             turn_id: "t1".into(),
             prompt: "-hello".into(),
+            images: Vec::new(),
             cwd: PathBuf::from("/tmp"),
             home: PathBuf::from("/tmp"),
             external_session_id: ext.map(str::to_string),
@@ -393,6 +409,18 @@ mod tests {
             effort: effort.map(str::to_string),
             mode: mode.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn lists_image_paths_in_prompt() {
+        let mut r = req(None, None, None, None);
+        r.images = vec![crate::chat::attachments::TurnImage {
+            path: PathBuf::from("/tmp/a.png"),
+            media_type: "image/png".into(),
+        }];
+        let print = build_args(&r).into_iter().find(|a| a.starts_with("--print=")).unwrap();
+        assert!(print.starts_with("--print=-hello\n\n"));
+        assert!(print.ends_with("\n- /tmp/a.png"));
     }
 
     #[test]

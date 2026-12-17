@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::StatusCode,
     middleware,
     response::{IntoResponse, Response},
@@ -59,6 +59,13 @@ pub(crate) fn require_session(st: &AppState, id: &Uuid) -> Result<Arc<Session>, 
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such session".into()))
 }
 
+/// New-session requests can carry pasted images as base64.
+const SESSION_CREATE_BODY_LIMIT: usize = crate::chat::attachments::MAX_IMAGES_PER_PROMPT
+    * crate::chat::attachments::MAX_IMAGE_BYTES
+    * 4
+    / 3
+    + 1024 * 1024;
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/login", post(auth::login))
@@ -74,7 +81,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/providers/{agent}/install", post(providers::install))
         .route("/api/providers/{agent}/update", post(providers::update))
         .route("/api/projects", get(projects::list).post(projects::create))
-        .route("/api/sessions", get(sessions::list).post(sessions::create))
+        .route(
+            "/api/sessions",
+            get(sessions::list)
+                .post(sessions::create)
+                .layer(DefaultBodyLimit::max(SESSION_CREATE_BODY_LIMIT)),
+        )
         .route("/api/sessions/{id}", patch(sessions::rename).delete(sessions::remove))
         .route("/api/sessions/{id}/archive", post(sessions::archive))
         .route("/api/sessions/{id}/unarchive", post(sessions::unarchive))
@@ -83,6 +95,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sessions/{id}/tree", get(files::tree))
         .route("/api/sessions/{id}/file", get(files::file))
         .route("/api/sessions/{id}/raw", get(files::raw))
+        .route("/api/sessions/{id}/attachments/{file}", get(sessions::attachment))
         .route("/api/sessions/{id}/usage", get(usage::usage))
         .route("/api/sessions/{id}/changes", get(changes::changes))
         .route("/api/sessions/{id}/diff", get(changes::diff))

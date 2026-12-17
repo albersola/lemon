@@ -9,7 +9,11 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::{
-    chat::{AgentKind, ChatEvent, ChatRuntime, TurnRequest, commands, driver_for, run_turn},
+    chat::{
+        AgentKind, ChatEvent, ChatRuntime, TurnRequest,
+        attachments::{self, PendingImage},
+        commands, driver_for, run_turn,
+    },
     db::{Db, SessionRow, SessionState},
     shell::Shell,
     workspace::git,
@@ -39,6 +43,7 @@ pub struct SpawnOpts {
     pub name: String,
     pub agent: AgentKind,
     pub initial_prompt: Option<String>,
+    pub initial_images: Vec<PendingImage>,
     pub chat_model: Option<String>,
     pub chat_effort: Option<String>,
     pub chat_mode: Option<String>,
@@ -161,13 +166,15 @@ impl Session {
     }
 
     pub async fn launch(
-        opts: SpawnOpts,
+        mut opts: SpawnOpts,
         bus: broadcast::Sender<AppEvent>,
         db: Db,
         home: PathBuf,
+        attachments_root: PathBuf,
     ) -> anyhow::Result<Arc<Session>> {
         let id = opts.id.unwrap_or_else(Uuid::new_v4);
-        let initial_prompt = opts.initial_prompt.clone();
+        let initial_prompt = opts.initial_prompt.take();
+        let initial_images = std::mem::take(&mut opts.initial_images);
         let started_at = now_ms();
         let session = Session::build(
             id,
@@ -203,10 +210,17 @@ impl Session {
             chat_mode: cfg.mode.clone(),
         });
         let _ = db.flush().await;
-        if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
-            let _ = session
-                .clone()
-                .send_chat_prompt(home, prompt, cfg.model, cfg.effort, cfg.mode);
+        let prompt = initial_prompt.unwrap_or_default();
+        if !prompt.trim().is_empty() || !initial_images.is_empty() {
+            let _ = session.clone().send_chat_prompt(
+                home,
+                &attachments_root,
+                prompt,
+                initial_images,
+                cfg.model,
+                cfg.effort,
+                cfg.mode,
+            );
         }
         Ok(session)
     }
@@ -219,6 +233,7 @@ impl Session {
             name: row.name,
             agent,
             initial_prompt: None,
+            initial_images: Vec::new(),
             chat_model: row.chat_model,
             chat_effort: row.chat_effort,
             chat_mode: row.chat_mode,
@@ -243,10 +258,13 @@ impl Session {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn send_chat_prompt(
         self: Arc<Self>,
         home: PathBuf,
+        attachments_root: &Path,
         prompt: String,
+        images: Vec<PendingImage>,
         model: Option<String>,
         effort: Option<String>,
         mode: Option<String>,
@@ -255,9 +273,10 @@ impl Session {
             return Err("archived sessions are read-only");
         }
         let trimmed = prompt.trim().to_string();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() && images.is_empty() {
             return Err("prompt is empty");
         }
+        let attachments_dir = attachments::session_dir(attachments_root, self.id);
         let Some((cancel, cfg)) = self.chat.begin_turn(model, effort, mode) else {
             return Err("a turn is already in progress");
         };
@@ -268,12 +287,13 @@ impl Session {
         let agent_name = self.agent.as_str().to_string();
         let tid = turn_id.clone();
 
-        if commands::is_session_clear_command(&trimmed) {
+        if images.is_empty() && commands::is_session_clear_command(&trimmed) {
             tokio::spawn(async move {
                 self.chat
                     .emit(ChatEvent::UserMessage {
                         turn_id: tid.clone(),
                         text: trimmed,
+                        images: Vec::new(),
                         model: cfg.model.clone(),
                         effort: cfg.effort.clone(),
                         mode: cfg.mode.clone(),
@@ -304,10 +324,37 @@ impl Session {
         }
 
         tokio::spawn(async move {
+            let saved = match attachments::save_images(&attachments_dir, images).await {
+                Ok(saved) => saved,
+                Err(e) => {
+                    tracing::error!(id = %self.id, "saving chat images: {e}");
+                    self.chat
+                        .emit(ChatEvent::Error {
+                            turn_id: Some(tid.clone()),
+                            message: format!("Could not save attached images: {e}"),
+                        })
+                        .await;
+                    self.chat
+                        .emit(ChatEvent::TurnDone {
+                            turn_id: tid,
+                            status: "ERROR".into(),
+                            conversation_id: cfg.external_session_id,
+                            duration_seconds: None,
+                            usage: None,
+                            denied_actions: Vec::new(),
+                        })
+                        .await;
+                    self.chat.end_turn();
+                    self.publish(|info| AppEvent::Updated { session: info });
+                    return;
+                }
+            };
+            let (image_refs, turn_images): (Vec<_>, Vec<_>) = saved.into_iter().unzip();
             self.chat
                 .emit(ChatEvent::UserMessage {
                     turn_id: tid.clone(),
                     text: trimmed.clone(),
+                    images: image_refs,
                     model: cfg.model.clone(),
                     effort: cfg.effort.clone(),
                     mode: cfg.mode.clone(),
@@ -325,6 +372,7 @@ impl Session {
             let req = TurnRequest {
                 turn_id: tid,
                 prompt: trimmed,
+                images: turn_images,
                 cwd: self.cwd.clone(),
                 home: home.clone(),
                 external_session_id: cfg.external_session_id,
@@ -350,6 +398,7 @@ impl Session {
             name: self.name(),
             agent: self.agent,
             initial_prompt: None,
+            initial_images: Vec::new(),
             chat_model: cfg.model,
             chat_effort: cfg.effort,
             chat_mode: cfg.mode,

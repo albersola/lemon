@@ -1,4 +1,5 @@
 pub mod agy;
+pub mod attachments;
 pub mod claude;
 pub mod codex;
 pub mod commands;
@@ -87,6 +88,8 @@ pub enum ChatEvent {
     UserMessage {
         turn_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<attachments::ImageRef>,
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -194,6 +197,7 @@ pub enum ChatWsOut {
 pub struct TurnRequest {
     pub turn_id: String,
     pub prompt: String,
+    pub images: Vec<attachments::TurnImage>,
     pub cwd: PathBuf,
     pub home: PathBuf,
     pub external_session_id: Option<String>,

@@ -6,15 +6,20 @@ use std::{
 
 use axum::{
     Json,
+    body::Body,
     extract::{Path as UrlPath, Query, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::Response,
 };
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{ApiError, require_session, settings::UI_SETTINGS_KEY};
 use crate::{
-    chat::AgentKind,
+    chat::{
+        AgentKind,
+        attachments::{self, ImageInput},
+    },
     config::expand_tilde,
     session::{Session, SessionInfo, SpawnOpts, now_ms},
     state::{AppState, KILL_GRACE},
@@ -55,6 +60,8 @@ pub struct CreateReq {
     auto_worktree: bool,
     name: Option<String>,
     prompt: Option<String>,
+    #[serde(default)]
+    images: Vec<ImageInput>,
     #[serde(default)]
     naming: Option<NamingOpts>,
 }
@@ -384,6 +391,7 @@ pub async fn create(State(st): State<AppState>, Json(req): Json<CreateReq>) -> R
         .ok_or_else(|| bad("unsupported agent; expected claude, codex, or agy".into()))?;
 
     let prompt = non_empty(req.prompt);
+    let images = attachments::decode_images(req.images).map_err(bad)?;
     let project_input = non_empty(req.project);
     let manual_worktree = non_empty(req.worktree);
     let manual_name = non_empty(req.name);
@@ -462,6 +470,7 @@ pub async fn create(State(st): State<AppState>, Json(req): Json<CreateReq>) -> R
         name,
         agent,
         initial_prompt: prompt,
+        initial_images: images,
         chat_model: non_empty(req.chat_model),
         chat_effort: non_empty(req.chat_effort),
         chat_mode: non_empty(req.chat_mode),
@@ -688,8 +697,14 @@ pub async fn remove(
     }
     s.mark_removed();
     tracing::info!(%id, name = %s.name(), "session removed");
+    let attachments_dir = attachments::session_dir(&st.config.attachments, id);
     tokio::spawn(async move {
         s.terminate(KILL_GRACE).await;
+        if let Err(e) = tokio::fs::remove_dir_all(&attachments_dir).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(dir = %attachments_dir.display(), "failed to remove chat attachments: {e}");
+        }
         if let Some(dir) = cleanup_scratch
             && let Err(e) = tokio::fs::remove_dir_all(&dir).await
             && e.kind() != std::io::ErrorKind::NotFound
@@ -698,6 +713,31 @@ pub async fn remove(
         }
     });
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Serves an image previously attached to a chat prompt.
+pub async fn attachment(
+    State(st): State<AppState>,
+    UrlPath((id, file)): UrlPath<(Uuid, String)>,
+) -> Result<Response, ApiError> {
+    require_session(&st, &id)?;
+    let media_type = attachments::parse_image_id(&file)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such attachment".into()))?;
+    let path = attachments::session_dir(&st.config.attachments, id).join(&file);
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ApiError(StatusCode::NOT_FOUND, "no such attachment".into()));
+        }
+        Err(e) => return Err(ApiError::internal(e)),
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, media_type)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "private, max-age=31536000, immutable")
+        .body(Body::from(bytes))
+        .map_err(ApiError::internal)
 }
 
 #[cfg(test)]
@@ -777,6 +817,7 @@ mod tests {
             roots: vec![tmp.clone()],
             worktrees: tmp.join("worktrees"),
             chats: chats.clone(),
+            attachments: tmp.join("attachments"),
             db: tmp.join("lemon.db"),
             scrollback_lines: 100,
             home: tmp.clone(),
@@ -799,6 +840,7 @@ mod tests {
                 auto_worktree: true,
                 name: None,
                 prompt: None,
+                images: Vec::new(),
                 naming: None,
             }),
         )
@@ -820,6 +862,7 @@ mod tests {
                 auto_worktree: false,
                 name: Some("Quick question".into()),
                 prompt: None,
+                images: Vec::new(),
                 naming: None,
             }),
         )

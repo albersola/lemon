@@ -9,6 +9,7 @@ bundled-sqlite = ["rusqlite/bundled"]
 
 [dependencies]
 anyhow = "1.0.105"
+base64 = "0.22.1"
 axum = { version = "0.8.9", features = ["ws"] }
 bytes = "1.12.2"
 dotenvy = "0.15.7"

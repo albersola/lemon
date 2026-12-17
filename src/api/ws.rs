@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::{ApiError, require_session};
 use crate::{
-    chat::ChatEvent,
+    chat::{ChatEvent, attachments::{self, ImageInput}},
     session::{AppEvent, Session},
     shell::{Shell, ShellEvent},
     state::AppState,
@@ -93,16 +93,26 @@ pub async fn chat_ws(
     up: WebSocketUpgrade,
 ) -> Response {
     match require_session(&st, &id) {
-        Ok(s) => up.on_upgrade(move |socket| handle_chat(socket, s, st)),
+        // Prompts may carry base64 images, well above the default frame cap.
+        Ok(s) => up
+            .max_message_size(CHAT_WS_MAX_MESSAGE)
+            .max_frame_size(CHAT_WS_MAX_MESSAGE)
+            .on_upgrade(move |socket| handle_chat(socket, s, st)),
         Err(e) => e.into_response(),
     }
 }
+
+const CHAT_WS_MAX_MESSAGE: usize =
+    attachments::MAX_IMAGES_PER_PROMPT * attachments::MAX_IMAGE_BYTES * 4 / 3 + 4 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ChatWsIn {
     Prompt {
+        #[serde(default)]
         text: String,
+        #[serde(default)]
+        images: Vec<ImageInput>,
         model: Option<String>,
         effort: Option<String>,
         mode: Option<String>,
@@ -137,11 +147,20 @@ async fn handle_chat(mut socket: WebSocket, s: Arc<Session>, st: AppState) {
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(t))) => {
                     match serde_json::from_str::<ChatWsIn>(t.as_str()) {
-                        Ok(ChatWsIn::Prompt { text, model, effort, mode }) => {
+                        Ok(ChatWsIn::Prompt { text, images, model, effort, mode }) => {
+                            let images = match attachments::decode_images(images) {
+                                Ok(images) => images,
+                                Err(message) => {
+                                    s.chat.emit(ChatEvent::Error { turn_id: None, message }).await;
+                                    continue;
+                                }
+                            };
                             let prompt_for_name = text.clone();
                             match s.clone().send_chat_prompt(
                                 st.config.home.clone(),
+                                &st.config.attachments,
                                 text,
+                                images,
                                 model,
                                 effort,
                                 mode,

@@ -38,11 +38,17 @@ export type DeniedAction = {
   display_name?: string | null
 }
 
+export type ChatImageRef = {
+  id: string
+  media_type: string
+}
+
 export type ChatEvent =
   | {
       type: 'user_message'
       turn_id: string
       text: string
+      images?: ChatImageRef[]
       model?: string | null
       effort?: string | null
       mode?: string | null
@@ -422,6 +428,7 @@ export const api = {
     auto_worktree?: boolean
     name?: string
     prompt?: string
+    images?: { media_type: string; data: string }[]
     naming?: {
       enabled: boolean
       agent: string
@@ -468,6 +475,10 @@ export function formatSize(n: number) {
 
 export function rawFileUrl(id: string, path: string, download = false) {
   return `/api/sessions/${id}/raw?${q(path)}${download ? '&download=1' : ''}`
+}
+
+export function attachmentUrl(sessionId: string, imageId: string) {
+  return `/api/sessions/${sessionId}/attachments/${encodeURIComponent(imageId)}`
 }
 
 export function wsUrl(path: string) {

@@ -18,6 +18,8 @@ import { markProjectUsed, useProjects } from '../hooks/useProjects'
 import { SlashCommandMenu } from '../components/SlashCommandMenu'
 import { LemonIcon } from '../components/LemonIcon'
 import { useSlashMenu } from '../hooks/useSlashMenu'
+import { useComposerPaste } from '../hooks/useComposerPaste'
+import { PendingImageStrip } from '../components/ImageAttachments'
 import { ComposerBar } from './ComposerBar'
 import type { SelectedProject } from './ProjectPicker'
 
@@ -89,6 +91,7 @@ export function NewSessionComposer({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mountedRef = useRef(true)
+  const paste = useComposerPaste({ value: prompt, setValue: setPrompt, textareaRef, disabled: busy })
 
   useEffect(() => {
     mountedRef.current = true
@@ -287,7 +290,8 @@ export function NewSessionComposer({
         chat_mode: mode.id,
         project: project?.path,
         auto_worktree: effectiveWorktree,
-        prompt: prompt.trim() || undefined,
+        prompt: paste.expand(prompt).trim() || undefined,
+        images: paste.images.length > 0 ? paste.imagePayload() : undefined,
         naming: {
           enabled: settings.naming.enabled,
           agent: settings.naming.agent,
@@ -318,6 +322,7 @@ export function NewSessionComposer({
 
   function onTextareaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (slashMenu.handleKeyDown(e)) return
+    if (paste.handleKeyDown(e)) return
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void doSubmit()
@@ -336,7 +341,7 @@ export function NewSessionComposer({
         </div>
       )}
 
-      <form className="composer-card" onSubmit={onSubmit}>
+      <form className="composer-card" onSubmit={onSubmit} onDrop={paste.onDrop} onDragOver={paste.onDragOver}>
         <div className="composer-input-wrap">
           <SlashCommandMenu
             open={slashMenu.open}
@@ -359,7 +364,14 @@ export function NewSessionComposer({
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={onTextareaKeyDown}
+            onPaste={paste.onPaste}
             disabled={busy}
+          />
+          <PendingImageStrip
+            images={paste.images}
+            error={paste.error}
+            disabled={busy}
+            onRemove={paste.removeImage}
           />
         </div>
 

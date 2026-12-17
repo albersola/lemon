@@ -36,6 +36,12 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
     if resume_id.is_some() {
         args.push("resume".into());
     }
+    // `--image` takes multiple values, so keep it ahead of the other flags
+    // where the next `--flag` terminates it (never right before `-`).
+    for img in &req.images {
+        args.push("--image".into());
+        args.push(img.path.to_string_lossy().into_owned());
+    }
     args.push("--json".into());
     args.push("--skip-git-repo-check".into());
 
@@ -504,6 +510,7 @@ mod tests {
         TurnRequest {
             turn_id: "t1".into(),
             prompt: "refactor src/main.rs".into(),
+            images: Vec::new(),
             cwd: PathBuf::from("/tmp"),
             home: PathBuf::from("/tmp"),
             external_session_id: ext.map(str::to_string),
@@ -511,6 +518,18 @@ mod tests {
             effort: effort.map(str::to_string),
             mode: mode.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn attaches_images_before_other_flags() {
+        let mut r = req(None, None, None, Some("th-1"));
+        r.images = vec![crate::chat::attachments::TurnImage {
+            path: PathBuf::from("/tmp/a.png"),
+            media_type: "image/png".into(),
+        }];
+        let inv = build_invocation(&r);
+        assert_eq!(&inv.args[..5], ["exec", "resume", "--image", "/tmp/a.png", "--json"]);
+        assert_eq!(inv.args.last().map(String::as_str), Some("-"));
     }
 
     #[test]

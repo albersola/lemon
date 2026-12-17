@@ -108,7 +108,14 @@ impl AppState {
     }
 
     pub async fn start(&self, opts: SpawnOpts) -> anyhow::Result<SessionInfo> {
-        let session = Session::launch(opts, self.bus.clone(), self.db.clone(), self.config.home.clone()).await?;
+        let session = Session::launch(
+            opts,
+            self.bus.clone(),
+            self.db.clone(),
+            self.config.home.clone(),
+            self.config.attachments.clone(),
+        )
+        .await?;
         let info = session.info();
         tracing::info!(
             id = %info.id,
