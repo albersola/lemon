@@ -1,59 +1,45 @@
 <div align="center">
 
-# 🍋 Lemon
+<h1>🍋 Lemon</h1>
 
-**Your coding agents run in a VM. You work in the browser.**
+<p><b>Your coding agents run in a VM. You work in the browser.</b></p>
 
-Chat with Claude Code, Codex, and Antigravity, review their diffs, and drop into a terminal, all from one browser tab.
-**A single binary, ready to go. Private by default. Zero telemetry.**
+<p>
+  <a href="https://github.com/albersola/lemon/releases"><img src="https://img.shields.io/github/v/release/albersola/lemon?include_prereleases&style=flat-square&color=facc15&label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-facc15?style=flat-square" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/linux-x86__64%20%7C%20arm64-facc15?style=flat-square&logo=linux&logoColor=white" alt="Linux x86_64 and arm64">
+</p>
 
-[![Release](https://img.shields.io/github/v/release/albersola/lemon?include_prereleases&color=facc15&label=release)](https://github.com/albersola/lemon/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-facc15)](LICENSE)
-![Built with Rust](https://img.shields.io/badge/built%20with-Rust-black?logo=rust)
-![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
+<p>
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
 </div>
+
+Lemon is a self-hosted web UI for **Claude Code**, **Codex**, and **Antigravity**. Your agents run on a VM or VPS, away from your personal machine. You chat with them, review their diffs, and open a terminal from any browser.
+
+**One binary, ready to go.** The server and web UI ship as a single Rust binary. You don't need Docker, a database server, or a runtime. It uses little memory and runs fine on a small VPS.
+
+**Private by default.** Your sessions and history are stored only on your server. Lemon has no telemetry or analytics, and it never will. It only contacts your agents' providers to check for updates and show your quotas.
+
+> [!NOTE]
+> Lemon is in **alpha**. The interface and configuration may change.
+
+## Install
+
+On a Linux host with systemd:
 
 ```sh
 curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.sh | bash
 ```
 
-That's it. Open `http://<host>:3456` and sign in with the `LEMON_TOKEN` from `~/.lemon/.env`.
-
-## ✨ What you get
-
-| | |
-| --- | --- |
-| 🤖 **Three agents, one UI** | **Claude Code**, **Codex**, and **Antigravity**, with model, effort, and permissions set per session |
-| ⚡ **Slash commands** | Use your agent's `/commands`, skills, and plugins straight from the composer |
-| 🌳 **Git worktrees** | Run each session in the repo or in its own isolated worktree |
-| 🔍 **Diffs & files** | Review changes and browse the project right next to the chat |
-| 💻 **Built-in terminal** | A persistent shell attached to every session's workspace |
-| 🔄 **Agent manager** | Detect, install, and update agent CLIs from Settings |
-| 🏷️ **Auto-naming** | Sessions name themselves using a lightweight model |
-| 📊 **Usage & stats** | Track quotas and token usage across sessions |
-| 🌗 **Light & dark** | Pick the theme you like |
-| 🔒 **Private by default** | Self-hosted and token-protected. Your sessions and history are stored only on your server |
-
-## 🤔 Why Lemon?
-
-I run my coding agents in a VM or on a VPS so they stay away from my personal machine. Lemon lets me work with them from **any computer with a browser**.
-
-- **📦 One binary, ready to go.** The server and web UI ship as a single Rust binary. You don't need Docker, a database server, or any runtime. Copy it, run it, done.
-- **🕶️ No telemetry. Ever.** Lemon doesn't phone home, track usage, or collect analytics, and it never will. It only talks to your agents' providers to check for updates and show your quotas.
-- **🪶 Lightweight.** Low memory and CPU use, so it's happy on a small VPS.
-
-> [!NOTE]
-> Lemon is in **alpha**. Expect the interface and configuration to change. Feedback is welcome!
-
-## 📦 Install
-
-Requires a Linux host (`x86_64` or `arm64`) with systemd and `curl`. Install the agents you want to use on the same host, or install them from Lemon's Settings.
-
-The installer sets up a systemd user service on `127.0.0.1:3456`. To upgrade, run the same command again.
+Then open Lemon in your browser (port `3456` by default) and sign in with the `LEMON_TOKEN` from `~/.lemon/.env`. To upgrade, run the same command again.
 
 <details>
-<summary><b>Build from source, rollback, or uninstall</b></summary>
+<summary>Build from source, rollback, or uninstall</summary>
 
 Requires Git, Make, a C compiler, stable Rust, and Node.js 22.12+ with pnpm:
 
@@ -73,10 +59,22 @@ curl -fsSL https://github.com/albersola/lemon/releases/latest/download/install.s
 
 </details>
 
-<details>
-<summary><b>Configuration</b></summary>
+## Features
 
-Edit `~/.lemon/.env`, then run `systemctl --user restart lemon`.
+- **Three agents, one UI.** Set the model, effort, and permissions for each session.
+- **Slash commands.** Use your agent's commands, skills, and plugins from the composer.
+- **Git worktrees.** Give each session its own isolated copy of the repo.
+- **Diffs, files, and a terminal** right next to the chat, attached to the session's workspace.
+- **Agent manager.** Detect, install, and update agent CLIs from Settings.
+- **Usage tracking.** See quotas and token usage across sessions.
+- **Auto-named sessions**, plus light and dark themes.
+
+## Configuration
+
+Lemon reads `~/.lemon/.env`. After editing it, run `systemctl --user restart lemon`.
+
+<details>
+<summary>All variables</summary>
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -91,8 +89,8 @@ Edit `~/.lemon/.env`, then run `systemctl --user restart lemon`.
 
 </details>
 
-## 🤝 Contributing
+## Contributing
 
-PRs and issues are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Issues and PRs are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <div align="center"><sub>MIT © Alberto Sola · Made with 🍋</sub></div>
