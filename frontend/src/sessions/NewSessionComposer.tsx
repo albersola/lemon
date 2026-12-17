@@ -256,11 +256,8 @@ export function NewSessionComposer({
 
   const handleToggleWorktree = useCallback(() => {
     if (!canWorktree) return
-    setUseWorktree((prev) => {
-      const next = !prev
-      updateSettings({ defaultWorktree: next })
-      return next
-    })
+    // Per-session choice only: the default comes from Settings and is not persisted here.
+    setUseWorktree((prev) => !prev)
   }, [canWorktree])
 
   const willUseCliNaming = Boolean(prompt.trim()) && settings.naming.enabled
