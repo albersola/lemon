@@ -156,6 +156,9 @@ pub async fn worktree_add(repo: &Path, branch: &str, root: &Path) -> anyhow::Res
 }
 
 pub async fn worktree_remove(repo: &Path, path: &Path, force: bool) -> anyhow::Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
     let path_str = path.to_string_lossy();
     let mut args = vec!["worktree", "remove"];
     if force {
