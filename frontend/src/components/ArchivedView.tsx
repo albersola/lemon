@@ -1,24 +1,13 @@
 import { useMemo, useState } from 'react'
 import type { SessionInfo } from '../lib/api'
 import { STATUS_LABEL } from '../lib/status'
+import { formatRelativeTime } from '../lib/time'
 
 type Props = {
   sessions: SessionInfo[]
   onSelect: (id: string) => void
   onUnarchive: (s: SessionInfo) => Promise<void>
   onDelete: (s: SessionInfo) => void
-}
-
-export function formatRelativeTime(ms: number): string {
-  const diff = Math.max(0, Date.now() - ms)
-  const mins = Math.floor(diff / 60_000)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins}m ago`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d ago`
-  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
 export function ArchivedView({ sessions, onSelect, onUnarchive, onDelete }: Props) {

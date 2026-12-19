@@ -71,6 +71,7 @@ pub struct Session {
     pub worktree: Option<PathBuf>,
     pub base_ref: Option<String>,
     pub started_at: u64,
+    last_activity_at: Mutex<u64>,
     name: RwLock<String>,
     branch: Mutex<Option<String>>,
     archived_at: Mutex<Option<u64>>,
@@ -98,6 +99,7 @@ pub struct SessionInfo {
     pub running: bool,
     pub exit_code: Option<i64>,
     pub started_at: u64,
+    pub last_activity_at: u64,
     pub ended_at: Option<u64>,
     pub archived_at: Option<u64>,
     pub external_session_id: Option<String>,
@@ -122,6 +124,7 @@ impl Session {
     fn build(
         id: Uuid,
         started_at: u64,
+        last_activity_at: u64,
         opts: SpawnOpts,
         running: bool,
         ended_at: Option<u64>,
@@ -149,6 +152,7 @@ impl Session {
             worktree: opts.worktree,
             base_ref: opts.base_ref,
             started_at,
+            last_activity_at: Mutex::new(last_activity_at),
             name: RwLock::new(opts.name),
             branch: Mutex::new(opts.branch),
             archived_at: Mutex::new(archived_at),
@@ -179,6 +183,7 @@ impl Session {
         let session = Session::build(
             id,
             started_at,
+            started_at,
             opts,
             true,
             None,
@@ -200,6 +205,7 @@ impl Session {
             branch: session.branch.lock().unwrap().clone(),
             base_ref: session.base_ref.clone(),
             started_at,
+            last_activity_at: started_at,
             ended_at: None,
             exit_code: None,
             state: SessionState::Live,
@@ -247,6 +253,7 @@ impl Session {
         Session::build(
             row.id,
             row.started_at,
+            row.last_activity_at.max(row.started_at),
             opts,
             running,
             row.ended_at,
@@ -281,6 +288,7 @@ impl Session {
             return Err("a turn is already in progress");
         };
         let turn_id = Uuid::new_v4().to_string();
+        self.touch_activity();
         self.publish(|info| AppEvent::Updated { session: info });
 
         let driver = driver_for(self.agent);
@@ -317,8 +325,7 @@ impl Session {
                         denied_actions: Vec::new(),
                     })
                     .await;
-                self.chat.end_turn();
-                self.publish(|info| AppEvent::Updated { session: info });
+                self.finish_turn();
             });
             return Ok(turn_id);
         }
@@ -344,8 +351,7 @@ impl Session {
                             denied_actions: Vec::new(),
                         })
                         .await;
-                    self.chat.end_turn();
-                    self.publish(|info| AppEvent::Updated { session: info });
+                    self.finish_turn();
                     return;
                 }
             };
@@ -381,10 +387,30 @@ impl Session {
                 mode: cfg.mode,
             };
             run_turn(driver, self.chat.clone(), home, req, cancel).await;
-            self.chat.end_turn();
-            self.publish(|info| AppEvent::Updated { session: info });
+            self.finish_turn();
         });
         Ok(turn_id)
+    }
+
+    fn finish_turn(&self) {
+        self.chat.end_turn();
+        self.touch_activity();
+        self.publish(|info| AppEvent::Updated { session: info });
+    }
+
+    /// Records user or agent activity so the sidebar can surface recently active sessions.
+    fn touch_activity(&self) {
+        let now = now_ms();
+        let mut last = self.last_activity_at.lock().unwrap();
+        if now > *last {
+            *last = now;
+            drop(last);
+            self.db.set_last_activity(self.id, now);
+        }
+    }
+
+    pub fn last_activity_at(&self) -> u64 {
+        *self.last_activity_at.lock().unwrap()
     }
 
     pub fn cancel_chat(&self) -> bool {
@@ -542,6 +568,7 @@ impl Session {
             running,
             exit_code,
             started_at: self.started_at,
+            last_activity_at: self.last_activity_at(),
             ended_at,
             archived_at: self.archived_at(),
             external_session_id: cfg.external_session_id,

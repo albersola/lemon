@@ -17,6 +17,7 @@ export type SessionInfo = {
   running: boolean
   exit_code: number | null
   started_at: number
+  last_activity_at: number
   ended_at: number | null
   archived_at: number | null
   external_session_id: string | null
