@@ -57,7 +57,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       {
         id: 'sessions',
         label: 'Sessions',
-        description: 'Default provider, model, reasoning effort, and git workspace mode for new sessions.',
+        description: 'Default provider, model, reasoning effort, git workspace mode, and global instructions for new sessions.',
         icon: <SessionsIcon />,
       },
       {
@@ -117,6 +117,9 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
 ]
 
 const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items)
+
+/** Keeps the whole settings blob well under the server's 64 KiB limit. */
+const GLOBAL_INSTRUCTIONS_MAX_LENGTH = 16_000
 
 type Props = {
   routePage: 'settings' | 'usage' | 'stats'
@@ -485,6 +488,31 @@ export function SettingsView({ routePage, onNavigatePage, onBack, onSelectSessio
                       <div className="settings-preview-box">
                         <span className="settings-preview-lbl">Launch preview</span>
                         <code>{launchPreview}</code>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <div>
+                        <h4>Global instructions</h4>
+                        <p className="muted">
+                          Instructions sent to every agent, whatever the provider. Use them instead of maintaining
+                          CLAUDE.md, AGENTS.md or similar files per tool.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="settings-fields">
+                      <div className="setting-row stack">
+                        <textarea
+                          rows={6}
+                          maxLength={GLOBAL_INSTRUCTIONS_MAX_LENGTH}
+                          aria-label="Global instructions for all providers"
+                          placeholder={'e.g. "Always answer in Spanish. Use pnpm, never npm. Do not commit unless asked."'}
+                          value={settings.globalInstructions}
+                          onChange={(e) => setSettings({ ...settings, globalInstructions: e.target.value })}
+                        />
                       </div>
                     </div>
                   </section>

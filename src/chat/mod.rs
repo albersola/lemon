@@ -204,6 +204,9 @@ pub struct TurnRequest {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
+    /// Global instructions from Settings → Sessions, applied by each driver
+    /// through its native mechanism (system prompt, developer instructions…).
+    pub instructions: Option<String>,
 }
 
 struct ChatInner {

@@ -47,6 +47,11 @@ pub fn build_invocation(req: &TurnRequest) -> DriverInvocation {
         args.push(effort.into());
     }
 
+    if let Some(instructions) = req.instructions.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--append-system-prompt".into());
+        args.push(instructions.into());
+    }
+
     match req.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some("read" | "plan" | "read-only") => {
             args.push("--permission-mode".into());
@@ -620,7 +625,21 @@ mod tests {
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
             mode: mode.map(str::to_string),
+            instructions: None,
         }
+    }
+
+    #[test]
+    fn appends_global_instructions_to_system_prompt() {
+        let mut r = req(Some("sonnet"), None, Some("auto"), Some("sess-1"));
+        let inv = ClaudeDriver.build_invocation(&r);
+        assert!(!inv.args.iter().any(|a| a == "--append-system-prompt"));
+
+        r.instructions = Some("  Answer in Spanish.\n".into());
+        let inv = ClaudeDriver.build_invocation(&r);
+        let pos = inv.args.iter().position(|a| a == "--append-system-prompt").unwrap();
+        assert_eq!(inv.args[pos + 1], "Answer in Spanish.");
+        assert_eq!(inv.stdin.as_deref(), Some("-check this"));
     }
 
     #[test]

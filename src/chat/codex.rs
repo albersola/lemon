@@ -112,6 +112,14 @@ fn push_common_codex_flags(args: &mut Vec<String>, req: &TurnRequest, subcommand
         args.push(format!(r#"model_reasoning_effort="{effort}""#));
     }
 
+    if let Some(instructions) = req.instructions.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        // `-c` values are parsed as TOML, and a JSON-escaped string is a
+        // valid TOML basic string, so quotes and newlines survive intact.
+        let quoted = serde_json::to_string(instructions).unwrap_or_default();
+        args.push("-c".into());
+        args.push(format!("developer_instructions={quoted}"));
+    }
+
     match req.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some("read" | "plan" | "read-only") => {
             if subcommand_mode {
@@ -517,7 +525,25 @@ mod tests {
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
             mode: mode.map(str::to_string),
+            instructions: None,
         }
+    }
+
+    #[test]
+    fn passes_global_instructions_as_developer_instructions() {
+        let mut r = req(None, None, None, None);
+        assert!(!build_invocation(&r).args.iter().any(|a| a.starts_with("developer_instructions=")));
+
+        r.instructions = Some("Use \"pnpm\".\nNever push.".into());
+        let inv = build_invocation(&r);
+        let pos = inv.args.iter().position(|a| a.starts_with("developer_instructions=")).unwrap();
+        assert_eq!(inv.args[pos - 1], "-c");
+        assert_eq!(inv.args[pos], r#"developer_instructions="Use \"pnpm\".\nNever push.""#);
+        assert_eq!(inv.stdin.as_deref(), Some("refactor src/main.rs"));
+
+        r.external_session_id = Some("th-1".into());
+        let resumed = build_invocation(&r);
+        assert!(resumed.args.iter().any(|a| a.starts_with("developer_instructions=")));
     }
 
     #[test]
