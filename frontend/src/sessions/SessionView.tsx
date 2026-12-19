@@ -6,7 +6,7 @@ import { ChatView } from './ChatView'
 import { Files, type OpenFileTarget } from './Files'
 import { Terminal } from './Terminal'
 import { SessionUsageChip } from './SessionUsageChip'
-import { formatRelativeTime } from '../components/ArchivedView'
+import { formatRelativeTime } from '../lib/time'
 
 type PanelTab = 'changes' | 'files' | 'shell'
 

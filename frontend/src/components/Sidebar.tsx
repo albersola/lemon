@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { SessionInfo } from '../lib/api'
 import { getAgentDef } from '../lib/settings'
 import { STATUS_LABEL } from '../lib/status'
+import { formatShortAge, useNow } from '../lib/time'
 import type { Alert } from '../hooks/useSessions'
 import { useProviderUpdates } from '../hooks/useProviders'
 import { ProviderUpdateDot } from './ProviderUpdateBadge'
@@ -36,6 +37,7 @@ type Props = {
 export function Sidebar(p: Props) {
   const [editing, setEditing] = useState<string | null>(null)
   const providerUpdates = useProviderUpdates()
+  const now = useNow(30_000)
 
   return (
     <>
@@ -131,6 +133,13 @@ export function Sidebar(p: Props) {
                     <span className="session-proj">{s.project ?? 'No project'}</span>
                   </span>
                   <span className="session-tags">
+                    <time
+                      className="session-age"
+                      dateTime={new Date(s.last_activity_at).toISOString()}
+                      title={`Last activity: ${new Date(s.last_activity_at).toLocaleString()}`}
+                    >
+                      {formatShortAge(s.last_activity_at, now)}
+                    </time>
                     <span className="tag tag-agent" title={agentDef.label}>
                       <span className="agent-dot" style={{ background: agentDef.color }} />
                       {agentDef.id}

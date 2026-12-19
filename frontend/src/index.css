@@ -624,6 +624,14 @@ button.danger:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
+.session-age {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+  margin-right: 2px;
+}
+
 .session-tags .tag {
   margin-left: 0;
   padding: 0 5px;

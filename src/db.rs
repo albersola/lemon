@@ -11,6 +11,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0003_archived", include_str!("../migrations/0003_archived.sql")),
     ("0004_chat", include_str!("../migrations/0004_chat.sql")),
     ("0005_settings", include_str!("../migrations/0005_settings.sql")),
+    ("0006_last_activity", include_str!("../migrations/0006_last_activity.sql")),
 ];
 
 const RECENT_PROJECTS_KEPT: i64 = 200;
@@ -60,6 +61,7 @@ pub struct SessionRow {
     pub branch: Option<String>,
     pub base_ref: Option<String>,
     pub started_at: u64,
+    pub last_activity_at: u64,
     pub ended_at: Option<u64>,
     pub exit_code: Option<i64>,
     pub state: SessionState,
@@ -77,6 +79,7 @@ enum Write {
     SetArchived { id: Uuid, archived_at: Option<u64> },
     SetExternalSessionId { id: Uuid, external_session_id: Option<String> },
     SetChatConfig { id: Uuid, model: Option<String>, effort: Option<String>, mode: Option<String> },
+    SetLastActivity { id: Uuid, at: u64 },
     MarkLive(Uuid),
     MarkExited { id: Uuid, code: i64, ended_at: u64 },
     DeleteSession(Uuid),
@@ -154,6 +157,10 @@ impl Db {
 
     pub fn set_chat_config(&self, id: Uuid, model: Option<String>, effort: Option<String>, mode: Option<String>) {
         self.write(Write::SetChatConfig { id, model, effort, mode });
+    }
+
+    pub fn set_last_activity(&self, id: Uuid, at: u64) {
+        self.write(Write::SetLastActivity { id, at });
     }
 
     pub fn mark_live(&self, id: Uuid) {
@@ -285,8 +292,10 @@ fn apply(c: &Connection, w: Write) -> anyhow::Result<()> {
             c.prepare_cached(
                 "INSERT INTO sessions (id, name, command, cwd, project, repo, worktree, branch, base_ref,
                                        started_at, ended_at, exit_code, state, holder_version, archived_at,
-                                       kind, external_session_id, chat_model, chat_effort, chat_mode)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'chat', ?16, ?17, ?18, ?19)",
+                                       kind, external_session_id, chat_model, chat_effort, chat_mode,
+                                       last_activity_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'chat', ?16, ?17, ?18, ?19,
+                         ?20)",
             )?
             .execute(params![
                 r.id.to_string(),
@@ -308,6 +317,7 @@ fn apply(c: &Connection, w: Write) -> anyhow::Result<()> {
                 r.chat_model,
                 r.chat_effort,
                 r.chat_mode,
+                ms(r.last_activity_at),
             ])?;
         }
         Write::SetName { id, name } => {
@@ -329,6 +339,10 @@ fn apply(c: &Connection, w: Write) -> anyhow::Result<()> {
         Write::SetChatConfig { id, model, effort, mode } => {
             c.prepare_cached("UPDATE sessions SET chat_model = ?2, chat_effort = ?3, chat_mode = ?4 WHERE id = ?1")?
                 .execute(params![id.to_string(), model, effort, mode])?;
+        }
+        Write::SetLastActivity { id, at } => {
+            c.prepare_cached("UPDATE sessions SET last_activity_at = MAX(last_activity_at, ?2) WHERE id = ?1")?
+                .execute(params![id.to_string(), ms(at)])?;
         }
         Write::MarkLive(id) => {
             c.prepare_cached("UPDATE sessions SET state = 'live', exit_code = NULL, ended_at = NULL WHERE id = ?1")?
@@ -362,7 +376,7 @@ fn load_sessions(c: &Connection) -> anyhow::Result<Vec<SessionRow>> {
     let mut stmt = c.prepare_cached(
         "SELECT id, name, command, cwd, project, repo, worktree, branch, base_ref,
                 started_at, ended_at, exit_code, state, archived_at,
-                external_session_id, chat_model, chat_effort, chat_mode
+                external_session_id, chat_model, chat_effort, chat_mode, last_activity_at
          FROM sessions ORDER BY started_at",
     )?;
     let mut rows = stmt.query([])?;
@@ -385,6 +399,7 @@ fn load_sessions(c: &Connection) -> anyhow::Result<Vec<SessionRow>> {
             branch: r.get(7)?,
             base_ref: r.get(8)?,
             started_at: r.get::<_, i64>(9)?.max(0) as u64,
+            last_activity_at: r.get::<_, i64>(18)?.max(0) as u64,
             ended_at: r.get::<_, Option<i64>>(10)?.map(|v| v.max(0) as u64),
             exit_code: r.get(11)?,
             state,
@@ -432,6 +447,7 @@ mod tests {
             branch: Some("main".into()),
             base_ref: None,
             started_at,
+            last_activity_at: started_at,
             ended_at: None,
             exit_code: None,
             state: SessionState::Live,
@@ -475,6 +491,12 @@ mod tests {
         db.set_archived(a.id, None);
         let rows = db.load_sessions().await.unwrap();
         assert_eq!(rows[0].archived_at, None);
+
+        db.set_last_activity(a.id, 50);
+        db.set_last_activity(a.id, 30);
+        let rows = db.load_sessions().await.unwrap();
+        assert_eq!(rows[0].last_activity_at, 50, "last activity never goes backwards");
+        assert_eq!(rows[1].last_activity_at, 2, "defaults to started_at");
 
         db.delete_session(a.id);
         let rows = db.load_sessions().await.unwrap();
@@ -527,6 +549,30 @@ mod tests {
             db.get_setting("ui".into()).await.unwrap(),
             Some((r#"{"defaultAgent":"claude"}"#.into(), 200))
         );
+    }
+
+    #[test]
+    fn last_activity_migration_backfills_from_chat_events() {
+        let dir = TempDir::new();
+        std::fs::create_dir_all(dir.db().parent().unwrap()).unwrap();
+        let mut conn = Connection::open(dir.db()).unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for (_, sql) in &MIGRATIONS[..5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        conn.execute_batch(
+            "INSERT INTO sessions (id, name, command, cwd, started_at, state, holder_version)
+             VALUES ('a', 'a', 'claude', '/tmp', 10, 'live', 'x'), ('b', 'b', 'claude', '/tmp', 20, 'live', 'x');
+             INSERT INTO chat_events (session_id, ts, event_json) VALUES ('a', 100, '{}'), ('a', 300, '{}');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let get = |id: &str| -> i64 {
+            conn.query_row("SELECT last_activity_at FROM sessions WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(get("a"), 300);
+        assert_eq!(get("b"), 20);
     }
 
     #[test]

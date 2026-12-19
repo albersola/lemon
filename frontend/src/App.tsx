@@ -222,7 +222,7 @@ function Workspace({ onAuthLost }: { onAuthLost: () => void }) {
   const allSessions = [...sessions.values()]
   const activeList = allSessions
     .filter((s) => !s.archived_at)
-    .sort((a, b) => a.started_at - b.started_at)
+    .sort((a, b) => b.last_activity_at - a.last_activity_at || b.started_at - a.started_at)
   const archivedList = allSessions
     .filter((s) => Boolean(s.archived_at))
     .sort(

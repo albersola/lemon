@@ -82,7 +82,7 @@ impl AppState {
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {
         let mut v: Vec<SessionInfo> = self.all().iter().map(|s| s.info()).collect();
-        v.sort_by_key(|s| s.started_at);
+        v.sort_by_key(|s| std::cmp::Reverse(s.last_activity_at));
         v
     }
 
