@@ -91,8 +91,25 @@ pub fn build_args(req: &TurnRequest) -> Vec<String> {
         }
     }
 
-    args.push(format!("--print={}", prompt_with_image_paths(req)));
+    args.push(format!("--print={}", prompt_with_instructions(req, prompt_with_image_paths(req))));
     args
+}
+
+/// agy has no system-prompt flag, so global instructions are prepended to the
+/// first message of a conversation; resumed turns already carry them in
+/// history. Slash commands are passed through untouched.
+fn prompt_with_instructions(req: &TurnRequest, prompt: String) -> String {
+    let instructions = req.instructions.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let resuming = req
+        .external_session_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    match instructions {
+        Some(text) if !resuming && !prompt.trim_start().starts_with('/') => {
+            format!("<global_instructions>\n{text}\n</global_instructions>\n\n{prompt}")
+        }
+        _ => prompt,
+    }
 }
 
 /// agy has no image input flag, but its file tools can view images, so
@@ -408,7 +425,31 @@ mod tests {
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
             mode: mode.map(str::to_string),
+            instructions: None,
         }
+    }
+
+    fn print_arg(args: &[String]) -> &str {
+        args.iter().find_map(|a| a.strip_prefix("--print=")).unwrap()
+    }
+
+    #[test]
+    fn prepends_global_instructions_only_on_first_turn() {
+        let mut r = req(None, None, None, None);
+        assert_eq!(print_arg(&build_args(&r)), "-hello");
+
+        r.instructions = Some(" Answer in Spanish. ".into());
+        assert_eq!(
+            print_arg(&build_args(&r)),
+            "<global_instructions>\nAnswer in Spanish.\n</global_instructions>\n\n-hello"
+        );
+
+        r.external_session_id = Some("conv-1".into());
+        assert_eq!(print_arg(&build_args(&r)), "-hello");
+
+        r.external_session_id = None;
+        r.prompt = "/help".into();
+        assert_eq!(print_arg(&build_args(&r)), "/help");
     }
 
     #[test]

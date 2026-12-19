@@ -3,9 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::ApiError;
+pub use crate::db::UI_SETTINGS_KEY;
 use crate::{session::now_ms, state::AppState};
-
-pub const UI_SETTINGS_KEY: &str = "ui";
 
 #[derive(Serialize)]
 pub struct SettingsResponse {

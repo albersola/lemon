@@ -15,6 +15,9 @@ const MIGRATIONS: &[(&str, &str)] = &[
 
 const RECENT_PROJECTS_KEPT: i64 = 200;
 
+/// Key of the `app_settings` row holding the UI settings JSON blob.
+pub const UI_SETTINGS_KEY: &str = "ui";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionState {
     Live,
@@ -239,9 +242,22 @@ impl Db {
         .await
     }
 
+    /// Global instructions configured in Settings → Sessions, applied to
+    /// every provider. `None` when unset, blank, or unreadable.
+    pub async fn global_instructions(&self) -> Option<String> {
+        let (raw, _) = self.get_setting(UI_SETTINGS_KEY.into()).await.ok()??;
+        parse_global_instructions(&raw)
+    }
+
     pub async fn flush(&self) -> anyhow::Result<()> {
         self.call(|_| Ok(())).await
     }
+}
+
+fn parse_global_instructions(raw_ui_settings: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(raw_ui_settings).ok()?;
+    let text = value.get("globalInstructions")?.as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
@@ -527,6 +543,25 @@ mod tests {
             db.get_setting("ui".into()).await.unwrap(),
             Some((r#"{"defaultAgent":"claude"}"#.into(), 200))
         );
+    }
+
+    #[tokio::test]
+    async fn global_instructions_read_from_ui_settings() {
+        let dir = TempDir::new();
+        let db = Db::open(&dir.db()).unwrap();
+        assert_eq!(db.global_instructions().await, None);
+        db.save_setting(UI_SETTINGS_KEY.into(), r#"{"globalInstructions":"   "}"#.into(), 1)
+            .await
+            .unwrap();
+        assert_eq!(db.global_instructions().await, None);
+        db.save_setting(
+            UI_SETTINGS_KEY.into(),
+            r#"{"theme":"dark","globalInstructions":"  Answer in Spanish.\n"}"#.into(),
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!(db.global_instructions().await.as_deref(), Some("Answer in Spanish."));
     }
 
     #[test]

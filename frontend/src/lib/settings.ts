@@ -247,6 +247,7 @@ export type LemonSettings = {
   defaultWorktree: boolean
   archiveRemoveWorktree: boolean
   archiveForceRemoveWorktree: boolean
+  globalInstructions: string
   naming: NamingSettings
 }
 
@@ -263,6 +264,7 @@ export const DEFAULT_SETTINGS: LemonSettings = {
   defaultWorktree: true,
   archiveRemoveWorktree: false,
   archiveForceRemoveWorktree: false,
+  globalInstructions: '',
   naming: {
     enabled: true,
     agent: 'claude',
@@ -416,6 +418,7 @@ export function normalizeSettings(parsed: Partial<LemonSettings> | null | undefi
       typeof parsed.archiveForceRemoveWorktree === 'boolean'
         ? parsed.archiveForceRemoveWorktree
         : DEFAULT_SETTINGS.archiveForceRemoveWorktree,
+    globalInstructions: typeof parsed.globalInstructions === 'string' ? parsed.globalInstructions : '',
     naming: {
       enabled: typeof parsed.naming?.enabled === 'boolean' ? parsed.naming.enabled : DEFAULT_SETTINGS.naming.enabled,
       agent: namingAgent,

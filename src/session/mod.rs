@@ -369,6 +369,7 @@ impl Session {
                     mode: cfg.mode.clone(),
                 })
                 .await;
+            let instructions = self.db.global_instructions().await;
             let req = TurnRequest {
                 turn_id: tid,
                 prompt: trimmed,
@@ -379,6 +380,7 @@ impl Session {
                 model: cfg.model,
                 effort: cfg.effort,
                 mode: cfg.mode,
+                instructions,
             };
             run_turn(driver, self.chat.clone(), home, req, cancel).await;
             self.chat.end_turn();
